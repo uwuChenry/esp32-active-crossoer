@@ -7,5 +7,5 @@
       "--compile-commands-dir=c:\\Users\\henry\\OneDrive\\Documents\\Github\\ece4180\\final_project\\firmware\\build"
     ],
     "idf.flashType": "UART",
-    "idf.port": "COM3"
+    "idf.port": "COM5"
 }

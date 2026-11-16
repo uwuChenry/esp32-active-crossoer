@@ -14,14 +14,17 @@
 #define PIN_I2S_BCK   GPIO_NUM_4
 #define PIN_I2S_WS    GPIO_NUM_5    // LCK on the module
 #define PIN_I2S_DOUT  GPIO_NUM_6    // DIN on the module
-#define PIN_DAC_XMT   GPIO_NUM_7    // stage 1: XMT tied to 3V3, GPIO7 unused
+#define PIN_DAC_XMT   GPIO_NUM_7    // unused: XMT tied to 3V3; muting is done in software
 
-// UI (not used yet)
-#define PIN_ENC_A     GPIO_NUM_15
-#define PIN_ENC_B     GPIO_NUM_16
+// UI
+// Encoder on GPIO36/37: on this ESP32-S3 (8 MB in-package octal PSRAM) GPIO33-37
+// are also wired to the PSRAM. Fine while PSRAM is disabled (CONFIG_SPIRAM off,
+// as now); enabling PSRAM would require moving the encoder (e.g. to GPIO15/16).
+#define PIN_ENC_A     GPIO_NUM_36
+#define PIN_ENC_B     GPIO_NUM_37
 #define PIN_BUTTON    GPIO_NUM_17
-#define PIN_LED_RUN   GPIO_NUM_1
-#define PIN_LED_MUTE  GPIO_NUM_2
+#define PIN_LED_RUN   GPIO_NUM_2
+#define PIN_LED_MUTE  GPIO_NUM_1
 
 // Scope timing pin: high while the audio task computes a block.
 #define PIN_SCOPE     GPIO_NUM_8

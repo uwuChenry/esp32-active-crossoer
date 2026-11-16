@@ -200,13 +200,20 @@ static int cmd_stat(int argc, char **argv)
     audio_get_stats(&st);
     source_info_t si;
     source_get_info(&si);
-    printf("blocks=%lu under=%lu short=%lu dsp_max=%luus mute=0x%lx playing=%d "
-           "src=%s %lu Hz loops=%lu mp3err=%lu\n",
+    static const char *kind[] = { "tone", "song", "usb" };
+    printf("blocks=%lu under=%lu short=%lu dsp_max=%luus mute=0x%lx playing=%d\n",
            (unsigned long)st.blocks, (unsigned long)st.underruns,
            (unsigned long)st.short_writes, (unsigned long)st.dsp_us_max,
-           (unsigned long)audio_mute_mask(), audio_is_playing(),
-           si.is_song ? "song" : "tone", (unsigned long)si.sample_rate,
-           (unsigned long)si.loops, (unsigned long)si.decode_errors);
+           (unsigned long)audio_mute_mask(), audio_is_playing());
+    printf("src=%s %lu Hz buf=%u", kind[si.kind], (unsigned long)si.sample_rate,
+           (unsigned)si.buf_bytes);
+    if (si.kind == SRC_USB) {
+        printf(" streaming=%d fifo=%u (target ~2156) host_vol=%d host_mute=%d\n",
+               si.usb_streaming, (unsigned)si.usb_fifo, si.host_volume, si.host_mute);
+    } else {
+        printf(" loops=%lu mp3err=%lu\n", (unsigned long)si.loops,
+               (unsigned long)si.decode_errors);
+    }
     return 0;
 }
 

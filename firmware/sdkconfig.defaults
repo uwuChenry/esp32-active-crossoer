@@ -15,7 +15,22 @@ CONFIG_FREERTOS_HZ=1000
 CONFIG_ESP_TASK_WDT_PANIC=y
 CONFIG_ESP_TASK_WDT_TIMEOUT_S=2
 
-# Console (logs + the "xover>" command prompt) on the native USB port (COM3).
-# STAGE 4: TinyUSB takes over native USB for audio, so delete this line to move
-# the console back to UART0 (the board's UART port). console.c follows automatically.
-CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+# Console (logs + the "xover>" prompt) on UART0 = the board's UART port.
+# The native USB port belongs to TinyUSB (USB audio), so no console there.
+CONFIG_ESP_CONSOLE_UART_DEFAULT=y
+CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
+
+# Audio source: USB sound card (switch to XOVER_SOURCE_SONG in menuconfig for the
+# MP3 demo mode).
+CONFIG_XOVER_SOURCE_USB=y
+
+# USB Audio Class device: stereo speaker only, 48 kHz, 24-bit (in 32-bit slots).
+CONFIG_UAC_SPEAKER_CHANNEL_NUM=2
+CONFIG_UAC_MIC_CHANNEL_NUM=0
+CONFIG_UAC_SAMPLE_RATE=48000
+CONFIG_UAC_BIT_RESOLUTION_24_IN_32=y
+# USB tasks on core 0 (core 1 is reserved for the audio task).
+CONFIG_UAC_TINYUSB_TASK_CORE=0
+CONFIG_UAC_TINYUSB_TASK_PRIORITY=10
+CONFIG_UAC_SPK_TASK_CORE=0
+CONFIG_UAC_SPK_TASK_PRIORITY=9

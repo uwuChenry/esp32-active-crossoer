@@ -41,6 +41,10 @@ void audio_get_stats(audio_stats_t *out);
 void audio_set_out_mode(out_mode_t mode);
 out_mode_t audio_get_out_mode(void);
 
+// Input gain (the computer's volume slider for USB audio), linear 0..1.
+// Applied in float before the DSP; ramped per block. Safe from any task.
+void audio_set_input_gain(float linear);
+
 // Set or clear one mute reason (fades over AUDIO_MUTE_RAMP_MS).
 void audio_mute(uint32_t reason, bool on);
 uint32_t audio_mute_mask(void);

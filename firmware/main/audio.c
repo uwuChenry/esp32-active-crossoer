@@ -19,11 +19,12 @@
 #include "sdkconfig.h"
 #include "dsp.h"
 #include "pins.h"
+#include "source.h"
 
 static const char *TAG = "audio";
 
 #define DMA_DESC_NUM    4
-#define BLOCK_BYTES_IN  (AUDIO_BLOCK_FRAMES * 2 * sizeof(int16_t))
+#define BLOCK_BYTES_IN  (AUDIO_BLOCK_FRAMES * SRC_FRAME_BYTES)   // stereo int32 in
 
 static i2s_chan_handle_t s_tx;
 static StreamBufferHandle_t s_src;
@@ -39,6 +40,7 @@ static volatile uint32_t s_mute = MUTE_BOOT;
 static volatile uint32_t s_silent_blocks;   // consecutive fully-silent blocks
 static volatile bool s_primed;
 static volatile bool s_hang;                // watchdog demo
+static volatile float s_in_gain = 1.0f;     // computer's volume slider, linear
 
 static void i2s_init(uint32_t sample_rate)
 {
@@ -76,7 +78,7 @@ static inline int32_t float_to_i32(float x)
 
 static void audio_task(void *arg)
 {
-    static int16_t in16[AUDIO_BLOCK_FRAMES * 2];
+    static int32_t in32[AUDIO_BLOCK_FRAMES * 2];
     static float   in_f[AUDIO_BLOCK_FRAMES * 2];
     static float   out_f[AUDIO_BLOCK_FRAMES * 2];
     static int32_t out32[AUDIO_BLOCK_FRAMES * 2];
@@ -86,6 +88,7 @@ static void audio_task(void *arg)
     bool primed = false;
     float g_w = 0.0f, g_t = 0.0f;   // output-mode gains (0 or 1), ramped per block
     float g_m = 0.0f;               // mute gain, ramped over AUDIO_MUTE_RAMP_MS
+    float g_in = 1.0f;              // input (host volume) gain, ramped per block
 
     for (;;) {
         esp_task_wdt_reset();                     // "still alive"
@@ -100,13 +103,24 @@ static void audio_task(void *arg)
         size_t avail = xStreamBufferBytesAvailable(s_src);
         if (!primed && avail >= s_prime_bytes) primed = true;
         if (primed && avail >= BLOCK_BYTES_IN) {
-            xStreamBufferReceive(s_src, in16, BLOCK_BYTES_IN, 0);
+            xStreamBufferReceive(s_src, in32, BLOCK_BYTES_IN, 0);
         } else {
             if (primed) { primed = false; s_underruns++; }
-            memset(in16, 0, sizeof(in16));
+            memset(in32, 0, sizeof(in32));
         }
         s_primed = primed;
-        for (int i = 0; i < AUDIO_BLOCK_FRAMES * 2; i++) in_f[i] = in16[i] * (1.0f / 32768.0f);
+
+        // int32 -> float, with the computer's volume applied here in float
+        // (ramped across the block) so turning it down loses no resolution.
+        const float tgt_in  = s_in_gain;
+        const float step_in = (tgt_in - g_in) / AUDIO_BLOCK_FRAMES;
+        for (int i = 0; i < AUDIO_BLOCK_FRAMES; i++) {
+            g_in += step_in;
+            const float k = g_in * (1.0f / 2147483648.0f);
+            in_f[2 * i]     = (float)in32[2 * i] * k;
+            in_f[2 * i + 1] = (float)in32[2 * i + 1] * k;
+        }
+        g_in = tgt_in;
 
         // 2. DSP: mono, headroom, PEQ, LR4 split, delay/gain/polarity, volume.
         dsp_process(in_f, out_f, AUDIO_BLOCK_FRAMES);
@@ -204,6 +218,13 @@ bool audio_wait_silent(uint32_t timeout_ms)
         vTaskDelay(pdMS_TO_TICKS(2));
     }
     return false;
+}
+
+void audio_set_input_gain(float linear)
+{
+    if (linear < 0.0f) linear = 0.0f;
+    if (linear > 1.0f) linear = 1.0f;
+    s_in_gain = linear;
 }
 
 bool audio_is_running(void)

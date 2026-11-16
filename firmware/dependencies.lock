@@ -9,13 +9,41 @@ dependencies:
       registry_url: https://components.espressif.com/
       type: service
     version: 1.0.3
+  espressif/cmake_utilities:
+    component_hash: afc935d5a93cda71ce3223b817de128d07484439d585e6fe613bde820e17f36a
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=4.1'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 1.4.1
+  espressif/tinyusb:
+    component_hash: a40b7f67df6ac254a4afd96c6401cc56f2059ae747d6d7e66b568bca53ad0edc
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=5.0'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    targets:
+    - esp32s2
+    - esp32s3
+    - esp32p4
+    - esp32h4
+    - esp32s31
+    version: 0.19.0~3
   idf:
     source:
       type: idf
     version: 5.5.6
 direct_dependencies:
 - chmorgan/esp-libhelix-mp3
+- espressif/cmake_utilities
+- espressif/tinyusb
 - idf
-manifest_hash: 1f706fad40a3aedebbcd4b4bc5471e84b50c11e2b878887254efddf1e97018f3
+manifest_hash: 312fee8475a6ed38dff854ebb776630ddd3b161688feedb4874658c5e4d12174
 target: esp32s3
 version: 2.0.0
