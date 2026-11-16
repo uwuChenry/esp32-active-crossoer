@@ -1,0 +1,7 @@
+build/
+managed_components/
+sdkconfig
+sdkconfig.old
+*.bak
+music/*.mp3
+music/*.bin

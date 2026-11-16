@@ -1,0 +1,21 @@
+# ESP32-S3 board: 8 MB flash (verified by esptool), run the CPU at full speed for DSP.
+CONFIG_IDF_TARGET="esp32s3"
+CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
+
+# Custom partition table: 2 MB app + ~6 MB "music" partition for the song.
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+
+# 1 ms tick so vTaskDelay(1) really is 1 ms.
+CONFIG_FREERTOS_HZ=1000
+
+# Task watchdog: the audio task feeds it every block. If it stalls for 2 s the
+# panic handler resets the chip (default is only to print a warning).
+CONFIG_ESP_TASK_WDT_PANIC=y
+CONFIG_ESP_TASK_WDT_TIMEOUT_S=2
+
+# Console (logs + the "xover>" command prompt) on the native USB port (COM3).
+# STAGE 4: TinyUSB takes over native USB for audio, so delete this line to move
+# the console back to UART0 (the board's UART port). console.c follows automatically.
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
