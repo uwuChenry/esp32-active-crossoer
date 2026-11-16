@@ -29,6 +29,7 @@ static const char *TAG = "ui";
 #define REFRESH_MS       500      // home screen stats refresh
 #define MENU_TIMEOUT_MS  30000    // back to home after this long without input
 #define TOAST_MS         1500
+#define MENU_CLICKS_PER_ROW  2    // encoder clicks per menu row (value editing stays 1:1)
 
 #define C_TITLE_BG  RGB565(0, 0, 120)
 #define C_DIM       RGB565(90, 90, 90)
@@ -212,6 +213,22 @@ static void act_load(int c)
     toast(msg);
 }
 
+// --- watchdog demo: needs two presses within the toast time, so a stray
+// click can't reset the board in the middle of music.
+static TickType_t s_wdt_armed_until;
+static void act_wdt(int c)
+{
+    TickType_t now = xTaskGetTickCount();
+    if (s_wdt_armed_until && (int32_t)(now - s_wdt_armed_until) < 0) {
+        s_wdt_armed_until = 0;
+        toast("Audio task hung: reset in 2s");
+        audio_wdt_test();
+    } else {
+        s_wdt_armed_until = now + pdMS_TO_TICKS(TOAST_MS);
+        toast("Press again to hang audio");
+    }
+}
+
 // --- menu tables (sub-menus first so the main menu can point at them)
 #define PEQ_ITEMS(b) {                                                   \
     { "On",     IT_TOGGLE, NULL, fmt_peq_on,   step_peq_on,   NULL, b }, \
@@ -259,6 +276,7 @@ static const item_t main_items[] = {
     { "Output",    IT_VAL,    NULL,      fmt_outmode, step_outmode, NULL, 0 },
     { "Mute",      IT_TOGGLE, NULL,      fmt_mute,    step_mute,    NULL, 0 },
     { "Presets",   IT_SUB,    &m_preset, NULL,        NULL,         NULL, 0 },
+    { "WDT test",  IT_ACTION, NULL,      NULL,        NULL,         act_wdt, 0 },
     { "< Exit",    IT_BACK,   NULL,      NULL,        NULL,         NULL, 0 },
 };
 static const menu_t m_main = { "Settings", main_items, N(main_items) };
@@ -278,6 +296,7 @@ static level_t s_stack[MAX_DEPTH];
 static int     s_depth;                 // index of current level
 static TickType_t s_last_input;
 static esp_reset_reason_t s_reset_reason;
+static int     s_move_acc;              // encoder clicks not yet turned into a row move
 
 static level_t *lvl(void) { return &s_stack[s_depth]; }
 static bool button_only(void) { return !encoder_seen(); }
@@ -452,6 +471,7 @@ static void menu_open(void)
 {
     s_in_menu = true;
     s_editing = false;
+    s_move_acc = 0;
     s_depth = 0;
     s_stack[0] = (level_t){ &m_main, 0, 0 };
     s_slot = preset_current() < 0 ? 0 : preset_current();
@@ -558,7 +578,13 @@ static void on_turn(int steps)
         p_get();
         draw_row(lvl()->cur);
     } else {
-        menu_move(steps);
+        // Half speed for moving the cursor. Leftover clicks carry over, but a
+        // change of direction drops them so reversing responds immediately.
+        if (s_move_acc * steps < 0) s_move_acc = 0;
+        s_move_acc += steps;
+        int rows = s_move_acc / MENU_CLICKS_PER_ROW;
+        s_move_acc -= rows * MENU_CLICKS_PER_ROW;
+        if (rows) menu_move(rows);
     }
 }
 
