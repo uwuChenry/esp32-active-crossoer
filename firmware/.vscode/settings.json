@@ -4,8 +4,9 @@
     "clangd.arguments": [
       "--background-index",
       "--query-driver=**",
-      "--compile-commands-dir=c:\\Users\\henry\\OneDrive\\Documents\\Github\\ece4180\\final_project\\firmware\\build"
+      "--compile-commands-dir=c:\\Users\\henry\\OneDrive\\Documents\\Github\\ece4180\\esp32-active-crossover\\firmware\\build"
     ],
     "idf.flashType": "UART",
-    "idf.port": "COM5"
+    "idf.port": "COM5",
+    "C_Cpp.intelliSenseEngine": "disabled"
 }

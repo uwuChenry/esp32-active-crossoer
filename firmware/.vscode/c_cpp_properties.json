@@ -3,7 +3,7 @@
     {
       "name": "ESP-IDF",
       "compilerPath": "",
-      "compileCommands": "c:\\Users\\henry\\OneDrive\\Documents\\Github\\ece4180\\final_project\\firmware\\build\\compile_commands.json",
+      "compileCommands": "c:\\Users\\henry\\OneDrive\\Documents\\Github\\ece4180\\esp32-active-crossover\\firmware\\build\\compile_commands.json",
       "intelliSenseMode": "gcc-x86",
       "includePath": [
         "${workspaceFolder}/**"
