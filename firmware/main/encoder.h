@@ -16,7 +16,3 @@ void encoder_init(void);
 
 // Whole steps turned since the last call (+ = clockwise). Fractions are kept.
 int encoder_take_steps(void);
-
-// True once the encoder has ever been turned (used to switch the UI from
-// button-only navigation to encoder navigation).
-bool encoder_seen(void);

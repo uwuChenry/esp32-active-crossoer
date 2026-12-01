@@ -33,7 +33,6 @@ static float s_mute_step;           // mute gain change per sample
 
 static volatile uint32_t s_blocks;
 static volatile uint32_t s_underruns;
-static volatile uint32_t s_short_writes;
 static volatile uint32_t s_max_cycles;
 static volatile out_mode_t s_mode = OUT_DEFAULT_MODE;
 static volatile uint32_t s_mute = MUTE_BOOT;
@@ -151,7 +150,6 @@ static void audio_task(void *arg)
         // 4. Output. Blocks until DMA has room: this paces the loop.
         size_t written = 0;
         i2s_channel_write(s_tx, out32, sizeof(out32), &written, portMAX_DELAY);
-        if (written != sizeof(out32)) s_short_writes++;
         s_blocks++;
     }
 }
@@ -159,7 +157,7 @@ static void audio_task(void *arg)
 void audio_start(uint32_t sample_rate, StreamBufferHandle_t src)
 {
     s_src = src;
-    // Prime with ~half the stream buffer: absorbs MP3 decode bursts / USB jitter.
+    // Prime with ~half the stream buffer: absorbs USB jitter.
     s_prime_bytes = xStreamBufferSpacesAvailable(src) / 2;
     s_prime_bytes -= s_prime_bytes % BLOCK_BYTES_IN;
     s_mute_step = 1000.0f / (AUDIO_MUTE_RAMP_MS * (float)sample_rate);
@@ -181,9 +179,7 @@ void audio_start(uint32_t sample_rate, StreamBufferHandle_t src)
 
 void audio_get_stats(audio_stats_t *out)
 {
-    out->blocks       = s_blocks;
     out->underruns    = s_underruns;
-    out->short_writes = s_short_writes;
     out->dsp_us_max   = s_max_cycles / CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ;
     s_max_cycles = 0;
 }

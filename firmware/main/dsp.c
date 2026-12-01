@@ -8,7 +8,6 @@
 #include "dsp.h"
 
 #include <math.h>
-#include <stdio.h>
 #include <string.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -111,6 +110,16 @@ static bq_t design_highshelf(double fs, double f, double q, double gain_db)
                    (A + 1) - (A - 1) * cw - k);
 }
 
+// Clamp the gains in the stored params (not just the coefficients), so a preset
+// saved under older, wider limits shows its real value on the LCD.
+static void limit_gains(dsp_params_t *p)
+{
+    for (int k = 0; k < DSP_NUM_PEQ; k++)
+        p->peq[k].gain_db = (float)clampd(p->peq[k].gain_db, PEQ_GAIN_MIN_DB, PEQ_GAIN_MAX_DB);
+    for (int o = 0; o < 2; o++)
+        p->out[o].gain_db = (float)clampd(p->out[o].gain_db, OUT_GAIN_MIN_DB, OUT_GAIN_MAX_DB);
+}
+
 static void compute(coeffs_t *c, const dsp_params_t *p)
 {
     const double nyq_safe = 0.45 * s_fs;
@@ -125,7 +134,7 @@ static void compute(coeffs_t *c, const dsp_params_t *p)
         const peq_band_t *b = &p->peq[k];
         double f = clampd(b->hz, 20.0, nyq_safe);
         double q = clampd(b->q, 0.1, 10.0);
-        double g = clampd(b->gain_db, -15.0, 15.0);
+        double g = b->gain_db;       // already limited by limit_gains()
         switch (b->type) {
         case PEQ_LOWSHELF:  c->peq[k] = design_lowshelf(s_fs, f, q, g);  break;
         case PEQ_HIGHSHELF: c->peq[k] = design_highshelf(s_fs, f, q, g); break;
@@ -138,19 +147,9 @@ static void compute(coeffs_t *c, const dsp_params_t *p)
     c->pre = (float)(0.5 * db_to_lin(DSP_HEADROOM_DB));
     double vol = db_to_lin(clampd(p->volume_db, -90.0, 0.0));
     for (int o = 0; o < 2; o++) {
-        double g = db_to_lin(clampd(p->out[o].gain_db, -40.0, 12.0)) * vol;
+        double g = db_to_lin(p->out[o].gain_db) * vol;
         c->gain[o]  = (float)(p->out[o].invert ? -g : g);
         c->delay[o] = (int)clampd(p->out[o].delay, 0, DSP_DELAY_MAX);
-    }
-}
-
-const char *dsp_peq_type_name(peq_type_t t)
-{
-    switch (t) {
-    case PEQ_PEAK:      return "peak";
-    case PEQ_LOWSHELF:  return "lowshelf";
-    case PEQ_HIGHSHELF: return "highshelf";
-    default:            return "?";
     }
 }
 
@@ -158,7 +157,7 @@ void dsp_default_params(dsp_params_t *p)
 {
     memset(p, 0, sizeof(*p));
     p->xover_hz = XOVER_HZ;
-    // All bands off and flat; ready to be turned on from the console / UI.
+    // All bands off and flat; ready to be turned on from the menu.
     p->peq[0] = (peq_band_t){ .on = false, .type = PEQ_LOWSHELF,  .hz = 100.0f,  .q = 0.707f, .gain_db = 0.0f };
     p->peq[1] = (peq_band_t){ .on = false, .type = PEQ_PEAK,      .hz = 1000.0f, .q = 1.0f,   .gain_db = 0.0f };
     p->peq[2] = (peq_band_t){ .on = false, .type = PEQ_HIGHSHELF, .hz = 8000.0f, .q = 0.707f, .gain_db = 0.0f };
@@ -173,7 +172,8 @@ void dsp_init(float sample_rate, const dsp_params_t *p)
     s_lock = xSemaphoreCreateMutex();
     s_fs = sample_rate;
     s_params = *p;
-    compute(&s_set[0], p);
+    limit_gains(&s_params);
+    compute(&s_set[0], &s_params);
     s_active = s_in_use = &s_set[0];
     memset(s_peq_st, 0, sizeof(s_peq_st));
     memset(s_lp_st, 0, sizeof(s_lp_st));
@@ -183,8 +183,12 @@ void dsp_init(float sample_rate, const dsp_params_t *p)
              XOVER_MIN_HZ);
 }
 
-void dsp_set_params(const dsp_params_t *p)
+void dsp_set_params(const dsp_params_t *in)
 {
+    dsp_params_t lim = *in;
+    limit_gains(&lim);
+    const dsp_params_t *p = &lim;
+
     xSemaphoreTake(s_lock, portMAX_DELAY);
 
     // Wait (max ~20 ms) until the audio task is using the newest set, so the
@@ -208,41 +212,6 @@ void dsp_get_params(dsp_params_t *p)
 }
 
 float dsp_xover_hz(void) { return s_active->xover_hz; }
-
-static void print_bq(const char *name, const bq_t *c)
-{
-    printf("  %-9s b0=%+.9f b1=%+.9f b2=%+.9f a1=%+.9f a2=%+.9f\n", name,
-           c->b0, c->b1, c->b2, c->a1, c->a2);
-}
-
-void dsp_print_coeffs(void)
-{
-    dsp_params_t p;
-    dsp_get_params(&p);
-    const coeffs_t *c = s_active;
-
-    printf("fs=%.0f Hz  xover=%.1f Hz (LR4, min %.0f)  volume=%.1f dB  eq_bypass=%d\n",
-           s_fs, c->xover_hz, XOVER_MIN_HZ, p.volume_db, p.eq_bypass);
-    for (int k = 0; k < DSP_NUM_PEQ; k++) {
-        const peq_band_t *b = &p.peq[k];
-        printf("peq%d: %-3s %-9s %7.1f Hz  Q %.3f  %+5.1f dB\n", k + 1, b->on ? "ON" : "off",
-               dsp_peq_type_name(b->type), b->hz, b->q, b->gain_db);
-    }
-    for (int o = 0; o < 2; o++) {
-        printf("%s: gain %+.1f dB  delay %d smp (%.1f us)  polarity %s\n",
-               o == OUT_W ? "woofer " : "tweeter", p.out[o].gain_db, c->delay[o],
-               c->delay[o] * 1e6f / s_fs, p.out[o].invert ? "INVERTED" : "normal");
-    }
-    printf("coefficients (normalised, a0 = 1):\n");
-    char name[12];
-    for (int k = 0; k < DSP_NUM_PEQ; k++) {
-        snprintf(name, sizeof(name), "peq%d", k + 1);
-        print_bq(name, &c->peq[k]);
-    }
-    print_bq("lp (x2)", &c->lp);
-    print_bq("hp (x2)", &c->hp);
-    printf("  pre=%.6f  gain_w=%+.6f  gain_t=%+.6f\n", c->pre, c->gain[OUT_W], c->gain[OUT_T]);
-}
 
 // ---------- audio path (core 1) ----------
 

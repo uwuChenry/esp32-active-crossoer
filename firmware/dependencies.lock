@@ -1,14 +1,4 @@
 dependencies:
-  chmorgan/esp-libhelix-mp3:
-    component_hash: cbb76089dc2c5749f7b470e2e70aedc44c9da519e04eb9a67d4c7ec275229e53
-    dependencies:
-    - name: idf
-      require: private
-      version: '>=4.1.0'
-    source:
-      registry_url: https://components.espressif.com/
-      type: service
-    version: 1.0.3
   espressif/cmake_utilities:
     component_hash: afc935d5a93cda71ce3223b817de128d07484439d585e6fe613bde820e17f36a
     dependencies:
@@ -40,10 +30,9 @@ dependencies:
       type: idf
     version: 5.5.6
 direct_dependencies:
-- chmorgan/esp-libhelix-mp3
 - espressif/cmake_utilities
 - espressif/tinyusb
 - idf
-manifest_hash: 312fee8475a6ed38dff854ebb776630ddd3b161688feedb4874658c5e4d12174
+manifest_hash: 690d08d3394b9d60a178adc67fb3da1c3ccb4e6beed5f929372a8d73b34d4c71
 target: esp32s3
 version: 2.0.0

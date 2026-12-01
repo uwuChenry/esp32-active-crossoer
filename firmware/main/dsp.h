@@ -13,6 +13,14 @@
 // Default master volume. Headroom (-6) + volume (-12) = -18 dB total.
 #define DSP_DEFAULT_VOLUME_DB  (-12.0f)
 
+// Gain limits. PEQ boost is capped at the headroom (+6) and the per-output trim
+// is cut-only, so at full volume a full-scale input with one boosted band
+// still can't clip. (Overlapping boosted bands can add past +6.)
+#define PEQ_GAIN_MIN_DB   (-15.0f)
+#define PEQ_GAIN_MAX_DB   (-DSP_HEADROOM_DB)
+#define OUT_GAIN_MIN_DB   (-20.0f)
+#define OUT_GAIN_MAX_DB   (0.0f)
+
 // Bump when dsp_params_t changes, so old presets in NVS are ignored, not misread.
 #define DSP_PARAMS_VERSION 2
 
@@ -30,11 +38,11 @@ typedef struct {
     peq_type_t type;
     float      hz;
     float      q;                   // peak: bandwidth. shelf: slope (0.707 = no overshoot)
-    float      gain_db;             // +-15 dB
+    float      gain_db;             // -15..+6 dB (PEQ_GAIN_MIN_DB..PEQ_GAIN_MAX_DB)
 } peq_band_t;
 
 typedef struct {
-    float gain_db;
+    float gain_db;                  // trim, OUT_GAIN_MIN_DB..0 (cut only)
     int   delay;                    // samples, 0..DSP_DELAY_MAX
     bool  invert;                   // polarity flip
 } out_cfg_t;
@@ -48,7 +56,6 @@ typedef struct {
 } dsp_params_t;
 
 void dsp_default_params(dsp_params_t *p);
-const char *dsp_peq_type_name(peq_type_t t);
 
 // Call once before the audio task starts.
 void dsp_init(float sample_rate, const dsp_params_t *p);
@@ -60,9 +67,6 @@ void dsp_get_params(dsp_params_t *p);
 
 // Effective (clamped) crossover frequency currently in use.
 float dsp_xover_hz(void);
-
-// Print the parameters and every biquad's coefficients to the console.
-void dsp_print_coeffs(void);
 
 // Audio task only. in_lr: interleaved stereo input. out_wt: interleaved
 // woofer, tweeter. Values are floats in [-1, 1].

@@ -1,6 +1,4 @@
 dependencies:
   idf: ">=5.0"
-  # Helix MP3 decoder, used to play a song from flash until USB audio (stage 4).
-  chmorgan/esp-libhelix-mp3: "^1.0.0"
   # USB audio (stage 4) uses a patched local copy: components/usb_device_uac
   # (see its ECE4180_PATCH.md). It pulls in espressif/tinyusb itself.

@@ -1,8 +1,8 @@
 // UI task: home screen, settings menu, button + encoder input.
 //
-// Every setting change goes through dsp_get_params() / dsp_set_params(), the
-// same path the serial console uses, so coefficients are always recomputed
-// outside the audio task and swapped in atomically.
+// Every setting change goes through dsp_get_params() / dsp_set_params(), so
+// coefficients are always recomputed outside the audio task and swapped in
+// atomically.
 
 #include "ui.h"
 
@@ -16,7 +16,6 @@
 #include "nvs.h"
 #include "audio.h"
 #include "button.h"
-#include "console.h"
 #include "dsp.h"
 #include "encoder.h"
 #include "lcd.h"
@@ -41,30 +40,24 @@ static dsp_params_t P;            // working copy for the menu
 static void p_get(void)   { dsp_get_params(&P); }
 static void p_apply(void) { dsp_set_params(&P); }
 
-// Step helpers. `bo` = button-only mode: bigger steps, and wrap at the ends
-// (a single button can only go "up").
-static float step_add(float v, int dir, float fine, float coarse, float lo, float hi, bool bo)
+// Step helpers: move v by `dir` steps and stop at the ends.
+static float step_add(float v, int dir, float step, float lo, float hi)
 {
-    float n = v + dir * (bo ? coarse : fine);
-    if (n > hi + 1e-4f) n = bo ? lo : hi;
-    if (n < lo - 1e-4f) n = bo ? hi : lo;
-    return n;
+    float n = v + dir * step;
+    return n > hi ? hi : (n < lo ? lo : n);
 }
 
-static float step_mul(float v, int dir, float fine_oct, float coarse_oct, float lo, float hi, bool bo)
+// Multiplicative step (frequencies, Q): `oct` octaves per step.
+static float step_mul(float v, int dir, float oct, float lo, float hi)
 {
-    float n = v * powf(2.0f, dir * (bo ? coarse_oct : fine_oct));
-    if (n > hi * 1.0001f) n = bo ? lo : hi;
-    if (n < lo * 0.9999f) n = bo ? hi : lo;
-    return n;
+    float n = v * powf(2.0f, dir * oct);
+    return n > hi ? hi : (n < lo ? lo : n);
 }
 
-static int step_int(int v, int dir, int fine, int coarse, int lo, int hi, bool bo)
+static int step_int(int v, int dir, int lo, int hi)
 {
-    int n = v + dir * (bo ? coarse : fine);
-    if (n > hi) n = bo ? lo : hi;
-    if (n < lo) n = bo ? hi : lo;
-    return n;
+    int n = v + dir;
+    return n > hi ? hi : (n < lo ? lo : n);
 }
 
 static int cycle(int v, int dir, int count)
@@ -89,7 +82,7 @@ typedef struct {
     kind_t kind;
     const menu_t *sub;                                 // IT_SUB
     void (*fmt)(int ctx, char *out, size_t n);         // value text (may be NULL)
-    void (*step)(int ctx, int dir, bool bo);           // IT_VAL adjust / IT_TOGGLE flip
+    void (*step)(int ctx, int dir);                    // IT_VAL adjust / IT_TOGGLE flip
     void (*act)(int ctx);                              // IT_ACTION
     int ctx;
 } item_t;
@@ -112,21 +105,21 @@ static void toast(const char *msg)
 
 // --- crossover / volume / bypass / output / mute
 static void fmt_xover(int c, char *o, size_t n)  { fmt_hz(dsp_xover_hz(), o, n); }
-static void step_xover(int c, int d, bool bo)
+static void step_xover(int c, int d)
 {
     p_get();
-    P.xover_hz = step_add(P.xover_hz, d, 10.0f, 100.0f, XOVER_MIN_HZ, 5000.0f, bo);
+    P.xover_hz = step_add(P.xover_hz, d, 10.0f, XOVER_MIN_HZ, 5000.0f);
     p_apply();
 }
 static void fmt_vol(int c, char *o, size_t n)    { snprintf(o, n, "%.1fdB", P.volume_db); }
-static void step_vol(int c, int d, bool bo)
+static void step_vol(int c, int d)
 {
     p_get();
-    P.volume_db = step_add(P.volume_db, d, 0.5f, 2.0f, -60.0f, 0.0f, bo);
+    P.volume_db = step_add(P.volume_db, d, 0.5f, -60.0f, 0.0f);
     p_apply();
 }
 static void fmt_bypass(int c, char *o, size_t n) { snprintf(o, n, "%s", P.eq_bypass ? "ON" : "off"); }
-static void step_bypass(int c, int d, bool bo)   { p_get(); P.eq_bypass = !P.eq_bypass; p_apply(); }
+static void step_bypass(int c, int d)   { p_get(); P.eq_bypass = !P.eq_bypass; p_apply(); }
 
 static const char *out_mode_name(out_mode_t m)
 {
@@ -137,64 +130,62 @@ static const char *out_mode_name(out_mode_t m)
     }
 }
 static void fmt_outmode(int c, char *o, size_t n) { snprintf(o, n, "%s", out_mode_name(audio_get_out_mode())); }
-static void step_outmode(int c, int d, bool bo)
+static void step_outmode(int c, int d)
 {
     audio_set_out_mode((out_mode_t)cycle(audio_get_out_mode(), d, OUT_MODE_COUNT));
 }
 static void fmt_mute(int c, char *o, size_t n)   { snprintf(o, n, "%s", (audio_mute_mask() & MUTE_USER) ? "ON" : "off"); }
-static void step_mute(int c, int d, bool bo)     { audio_mute(MUTE_USER, !(audio_mute_mask() & MUTE_USER)); }
+static void step_mute(int c, int d)     { audio_mute(MUTE_USER, !(audio_mute_mask() & MUTE_USER)); }
 
 // --- PEQ band (ctx = band index)
 static void fmt_peq_on(int b, char *o, size_t n)   { snprintf(o, n, "%s", P.peq[b].on ? "ON" : "off"); }
-static void step_peq_on(int b, int d, bool bo)     { p_get(); P.peq[b].on = !P.peq[b].on; p_apply(); }
+static void step_peq_on(int b, int d)     { p_get(); P.peq[b].on = !P.peq[b].on; p_apply(); }
 static void fmt_peq_type(int b, char *o, size_t n)
 {
     static const char *names[] = { "peak", "lo shelf", "hi shelf" };
     snprintf(o, n, "%s", names[P.peq[b].type % PEQ_TYPE_COUNT]);
 }
-static void step_peq_type(int b, int d, bool bo)
+static void step_peq_type(int b, int d)
 {
     p_get(); P.peq[b].type = (peq_type_t)cycle(P.peq[b].type, d, PEQ_TYPE_COUNT); p_apply();
 }
 static void fmt_peq_hz(int b, char *o, size_t n)   { fmt_hz(P.peq[b].hz, o, n); }
-static void step_peq_hz(int b, int d, bool bo)
+static void step_peq_hz(int b, int d)
 {
-    // 1/12 octave per click (1/3 octave per press in button-only mode)
-    p_get(); P.peq[b].hz = step_mul(P.peq[b].hz, d, 1.0f / 12, 1.0f / 3, 20.0f, 20000.0f, bo); p_apply();
+    // 1/12 octave per click
+    p_get(); P.peq[b].hz = step_mul(P.peq[b].hz, d, 1.0f / 12, 20.0f, 20000.0f); p_apply();
 }
 static void fmt_peq_q(int b, char *o, size_t n)    { snprintf(o, n, "%.2f", P.peq[b].q); }
-static void step_peq_q(int b, int d, bool bo)
+static void step_peq_q(int b, int d)
 {
-    p_get(); P.peq[b].q = step_mul(P.peq[b].q, d, 1.0f / 8, 1.0f / 2, 0.3f, 8.0f, bo); p_apply();
+    p_get(); P.peq[b].q = step_mul(P.peq[b].q, d, 1.0f / 8, 0.3f, 8.0f); p_apply();
 }
 static void fmt_peq_gain(int b, char *o, size_t n) { snprintf(o, n, "%+.1fdB", P.peq[b].gain_db); }
-static void step_peq_gain(int b, int d, bool bo)
+static void step_peq_gain(int b, int d)
 {
-    p_get(); P.peq[b].gain_db = step_add(P.peq[b].gain_db, d, 0.5f, 1.5f, -15.0f, 15.0f, bo); p_apply();
+    p_get(); P.peq[b].gain_db = step_add(P.peq[b].gain_db, d, 0.5f, PEQ_GAIN_MIN_DB, PEQ_GAIN_MAX_DB); p_apply();
 }
 
 // --- outputs (ctx = OUT_W / OUT_T)
 static void fmt_out_gain(int o_, char *o, size_t n)  { snprintf(o, n, "%+.1fdB", P.out[o_].gain_db); }
-static void step_out_gain(int o_, int d, bool bo)
+static void step_out_gain(int o_, int d)
 {
-    p_get(); P.out[o_].gain_db = step_add(P.out[o_].gain_db, d, 0.5f, 1.0f, -20.0f, 6.0f, bo); p_apply();
+    p_get(); P.out[o_].gain_db = step_add(P.out[o_].gain_db, d, 0.5f, OUT_GAIN_MIN_DB, OUT_GAIN_MAX_DB); p_apply();
 }
 static void fmt_out_delay(int o_, char *o, size_t n)
 {
-    source_info_t si;
-    source_get_info(&si);
-    snprintf(o, n, "%d %.0fus", P.out[o_].delay, P.out[o_].delay * 1e6f / si.sample_rate);
+    snprintf(o, n, "%d %.0fus", P.out[o_].delay, P.out[o_].delay * 1e6f / SRC_SAMPLE_RATE);
 }
-static void step_out_delay(int o_, int d, bool bo)
+static void step_out_delay(int o_, int d)
 {
-    p_get(); P.out[o_].delay = step_int(P.out[o_].delay, d, 1, 5, 0, DSP_DELAY_MAX, bo); p_apply();
+    p_get(); P.out[o_].delay = step_int(P.out[o_].delay, d, 0, DSP_DELAY_MAX); p_apply();
 }
 static void fmt_out_inv(int o_, char *o, size_t n)   { snprintf(o, n, "%s", P.out[o_].invert ? "INVERT" : "normal"); }
-static void step_out_inv(int o_, int d, bool bo)     { p_get(); P.out[o_].invert = !P.out[o_].invert; p_apply(); }
+static void step_out_inv(int o_, int d)     { p_get(); P.out[o_].invert = !P.out[o_].invert; p_apply(); }
 
 // --- presets
 static void fmt_slot(int c, char *o, size_t n)  { snprintf(o, n, "P%d", s_slot); }
-static void step_slot(int c, int d, bool bo)    { s_slot = cycle(s_slot, d, PRESET_SLOTS); }
+static void step_slot(int c, int d)    { s_slot = cycle(s_slot, d, PRESET_SLOTS); }
 static void act_save(int c)
 {
     char msg[32];
@@ -299,7 +290,6 @@ static esp_reset_reason_t s_reset_reason;
 static int     s_move_acc;              // encoder clicks not yet turned into a row move
 
 static level_t *lvl(void) { return &s_stack[s_depth]; }
-static bool button_only(void) { return !encoder_seen(); }
 
 // ============================================================ drawing
 
@@ -310,8 +300,6 @@ static void draw_hint(void)
     if (s_toast_until && (int32_t)(xTaskGetTickCount() - s_toast_until) < 0) {
         h = s_toast;
         col = C_YELLOW;
-    } else if (button_only()) {
-        h = s_editing ? "press: +step      hold: done" : "press: next       hold: select";
     } else {
         h = s_editing ? "turn: adjust   press/hold: done" : "turn: move  press: ok  hold: back";
     }
@@ -420,7 +408,7 @@ static void draw_home_static(void)
     draw_home_volume();
 }
 
-static void draw_home_dynamic(uint32_t rate, const audio_stats_t *st, uint32_t uptime_s)
+static void draw_home_dynamic(void)
 {
     char line[24];
     source_info_t si;
@@ -429,18 +417,8 @@ static void draw_home_dynamic(uint32_t rate, const audio_stats_t *st, uint32_t u
     snprintf(line, sizeof(line), "LR4 %-5.0f Hz", dsp_xover_hz());
     lcd_draw_text(0, 40, line, 2, C_WHITE, C_BLACK);
 
-    switch (si.kind) {
-    case SRC_USB:
-        snprintf(line, sizeof(line), "USB 48k %-11s",
-                 !si.usb_streaming ? "idle" : si.host_mute ? "host mute" : "PLAY");
-        break;
-    case SRC_SONG:
-        snprintf(line, sizeof(line), "SONG %.1fk loop %-3" PRIu32, si.sample_rate / 1000.0f, si.loops);
-        break;
-    default:
-        snprintf(line, sizeof(line), "TONE 1k (no song)  ");
-        break;
-    }
+    snprintf(line, sizeof(line), "USB 48k %-11s",
+             !si.streaming ? "idle" : si.host_mute ? "host mute" : "PLAY");
     lcd_draw_text(0, 84, line, 2, C_WHITE, C_BLACK);
 
     draw_home_volume();
@@ -454,15 +432,11 @@ static void draw_home_dynamic(uint32_t rate, const audio_stats_t *st, uint32_t u
         lcd_draw_text(0, 128, why, 2, C_RED, C_BLACK);
     }
 
-    snprintf(line, sizeof(line), "%" PRIu32 "/s dsp %" PRIu32 "us   ", rate, st->dsp_us_max);
+    // One diagnostics line: worst DSP time per 1 ms block, and underrun count.
+    audio_stats_t st;
+    audio_get_stats(&st);
+    snprintf(line, sizeof(line), "dsp %" PRIu32 "us und %-6" PRIu32, st.dsp_us_max, st.underruns);
     lcd_draw_text(0, 156, line, 2, C_YELLOW, C_BLACK);
-    snprintf(line, sizeof(line), "und %-4" PRIu32 " up %" PRIu32 "s   ", st->underruns, uptime_s);
-    lcd_draw_text(0, 178, line, 2, C_YELLOW, C_BLACK);
-    // Buffer levels. With USB, "fifo" should hover around 2156 (half of the
-    // 4312-byte TinyUSB FIFO at 24-bit): the feedback endpoint holding the clocks locked.
-    if (si.kind == SRC_USB) snprintf(line, sizeof(line), "fifo %-4u buf %-5u", (unsigned)si.usb_fifo, (unsigned)si.buf_bytes);
-    else                    snprintf(line, sizeof(line), "buf %-6u          ", (unsigned)si.buf_bytes);
-    lcd_draw_text(0, 200, line, 2, C_GREY, C_BLACK);
 }
 
 // ============================================================ navigation
@@ -534,7 +508,7 @@ static void menu_select(void)
         draw_hint();
         break;
     case IT_TOGGLE:
-        it->step(it->ctx, 1, false);
+        it->step(it->ctx, 1);
         p_get();
         draw_row(L->cur);
         break;
@@ -548,22 +522,13 @@ static void menu_select(void)
     }
 }
 
-static void menu_adjust(int dir, bool bo)
-{
-    level_t *L = lvl();
-    const item_t *it = &L->m->items[L->cur];
-    it->step(it->ctx, dir, bo);
-    p_get();
-    draw_row(L->cur);
-}
-
 // ---------- input handlers
 
 static void on_turn(int steps)
 {
     if (!s_in_menu) {                 // home: volume, 0.5 dB per click
         p_get();
-        P.volume_db = step_add(P.volume_db, steps, 0.5f, 0.5f, -60.0f, 0.0f, false);
+        P.volume_db = step_add(P.volume_db, steps, 0.5f, -60.0f, 0.0f);
         p_apply();
         draw_home_volume();
         return;
@@ -573,7 +538,7 @@ static void on_turn(int steps)
         int dir = steps > 0 ? 1 : -1;
         for (int i = 0; i < (steps > 0 ? steps : -steps); i++) {
             const item_t *it = &lvl()->m->items[lvl()->cur];
-            it->step(it->ctx, dir, false);
+            it->step(it->ctx, dir);
         }
         p_get();
         draw_row(lvl()->cur);
@@ -601,24 +566,9 @@ static void on_button(button_event_t ev)
         return;
     }
 
-    if (button_only()) {
-        // press = next item / +1 step, hold = select / done
-        if (ev == BUTTON_SHORT) {
-            if (s_editing) menu_adjust(+1, true);
-            else           menu_move(+1);
-        } else {
-            menu_select();
-        }
-    } else {
-        // press = select / done, hold = back (or done while editing)
-        if (ev == BUTTON_SHORT) {
-            menu_select();
-        } else if (s_editing) {
-            menu_select();           // leave edit mode
-        } else {
-            menu_back();
-        }
-    }
+    // press = select / done, hold = back (or done while editing)
+    if (ev == BUTTON_SHORT || s_editing) menu_select();
+    else                                 menu_back();
 }
 
 // ============================================================ task
@@ -630,9 +580,7 @@ static void ui_task(void *arg)
     button_init(xTaskGetCurrentTaskHandle());
     draw_home_static();
 
-    uint32_t last_blocks = 0;
     TickType_t last_refresh = xTaskGetTickCount();
-    uint32_t refreshes = 0;
     bool toast_shown = false;
     s_last_input = xTaskGetTickCount();
 
@@ -660,26 +608,10 @@ static void ui_task(void *arg)
         }
 
         if (now - last_refresh >= pdMS_TO_TICKS(REFRESH_MS)) {
-            audio_stats_t st;
-            audio_get_stats(&st);
-            uint32_t elapsed_ms = (now - last_refresh) * portTICK_PERIOD_MS;
-            uint32_t rate = elapsed_ms ? (st.blocks - last_blocks) * 1000 / elapsed_ms : 0;
-            last_blocks = st.blocks;
             last_refresh = now;
-            refreshes++;
-
             if (!s_in_menu) {
                 draw_home_mode();
-                draw_home_dynamic(rate, &st, refreshes * REFRESH_MS / 1000);
-            }
-
-            if (console_status_log_enabled() && refreshes % 2 == 0) {
-                source_info_t si;
-                source_get_info(&si);
-                ESP_LOGI(TAG, "mute=0x%" PRIx32 " rate=%" PRIu32 "/s under=%" PRIu32
-                         " dsp_max=%" PRIu32 "us buf=%u fifo=%u stream=%d",
-                         audio_mute_mask(), rate, st.underruns, st.dsp_us_max,
-                         (unsigned)si.buf_bytes, (unsigned)si.usb_fifo, si.usb_streaming);
+                draw_home_dynamic();
             }
         }
     }

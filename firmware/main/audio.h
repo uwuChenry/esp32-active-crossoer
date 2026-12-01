@@ -20,13 +20,11 @@ typedef enum {
 
 // Mute reasons. Output is muted while ANY bit is set.
 #define MUTE_BOOT    (1u << 0)  // set at start-up until the pipeline is running
-#define MUTE_USER    (1u << 1)  // button long-press / console "mute"
+#define MUTE_USER    (1u << 1)  // button long-press / menu "Mute"
 #define MUTE_SYSTEM  (1u << 2)  // preset load / NVS write in progress
 
 typedef struct {
-    uint32_t blocks;        // blocks written since boot (= fs / 48 per second)
     uint32_t underruns;     // blocks where the source hadn't delivered enough audio
-    uint32_t short_writes;  // i2s_channel_write returned fewer bytes than asked
     uint32_t dsp_us_max;    // worst block compute time since the last call
 } audio_stats_t;
 

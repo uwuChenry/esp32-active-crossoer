@@ -14,7 +14,7 @@
 #define PIN_I2S_BCK   GPIO_NUM_4
 #define PIN_I2S_WS    GPIO_NUM_5    // LCK on the module
 #define PIN_I2S_DOUT  GPIO_NUM_6    // DIN on the module
-#define PIN_DAC_XMT   GPIO_NUM_7    // unused: XMT tied to 3V3; muting is done in software
+// DAC XMT: tied to 3V3 (always on); muting is done in software.
 
 // UI
 // Encoder on GPIO36/37: on this ESP32-S3 (8 MB in-package octal PSRAM) GPIO33-37

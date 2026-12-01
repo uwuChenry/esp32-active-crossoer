@@ -3,7 +3,7 @@ CONFIG_IDF_TARGET="esp32s3"
 CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y
 CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
 
-# Custom partition table: 2 MB app + ~6 MB "music" partition for the song.
+# Custom partition table: NVS (presets) + 2 MB app.
 CONFIG_PARTITION_TABLE_CUSTOM=y
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
 
@@ -15,14 +15,10 @@ CONFIG_FREERTOS_HZ=1000
 CONFIG_ESP_TASK_WDT_PANIC=y
 CONFIG_ESP_TASK_WDT_TIMEOUT_S=2
 
-# Console (logs + the "xover>" prompt) on UART0 = the board's UART port.
-# The native USB port belongs to TinyUSB (USB audio), so no console there.
+# Serial logs on UART0 = the board's UART port.
+# The native USB port belongs to TinyUSB (USB audio), so no logs there.
 CONFIG_ESP_CONSOLE_UART_DEFAULT=y
 CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
-
-# Audio source: USB sound card (switch to XOVER_SOURCE_SONG in menuconfig for the
-# MP3 demo mode).
-CONFIG_XOVER_SOURCE_USB=y
 
 # USB Audio Class device: stereo speaker only, 48 kHz, 24-bit (in 32-bit slots).
 CONFIG_UAC_SPEAKER_CHANNEL_NUM=2

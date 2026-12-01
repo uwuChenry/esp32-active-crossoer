@@ -20,7 +20,6 @@ static const char *TAG = "encoder";
 
 static pcnt_unit_handle_t s_unit;
 static int s_steps_reported;
-static bool s_seen;
 
 void encoder_init(void)
 {
@@ -81,11 +80,5 @@ int encoder_take_steps(void)
     int steps = (int)(total - s_steps_reported);
     if (steps == 0) return 0;
     s_steps_reported = (int)total;
-    s_seen = true;
     return ENC_REVERSE ? -steps : steps;
-}
-
-bool encoder_seen(void)
-{
-    return s_seen;
 }

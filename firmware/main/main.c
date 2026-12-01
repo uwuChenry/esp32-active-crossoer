@@ -1,10 +1,9 @@
 // ECE 4180 two-way crossover: boot sequence.
 //
-//   core 0: source      -> USB audio (TinyUSB + UAC) or MP3/tone -> stream buffer
+//   core 0: source      -> USB audio (TinyUSB + UAC) -> stream buffer
 //   core 1: audio task  -> stream buffer -> DSP (PEQ + LR4) -> mute -> I2S -> PCM5102A
 //   core 0: UI task     -> LCD home screen + menu, button, encoder  (ui.c)
 //   core 0: LED task    -> RUN LED (digital), MUTE LED (PWM breathing)
-//   core 0: console     -> serial commands on the UART port (type "help")
 //
 // Safety: outputs start muted and only unmute once audio is flowing; every NVS
 // write happens muted; the audio task is on the task watchdog (2 s -> reset);
@@ -15,7 +14,6 @@
 #include "esp_log.h"
 #include "esp_system.h"
 #include "audio.h"
-#include "console.h"
 #include "dsp.h"
 #include "leds.h"
 #include "presets.h"
@@ -36,11 +34,10 @@ void app_main(void)
     dsp_params_t p;
     if (!preset_load_boot(&p)) dsp_default_params(&p);
 
-    uint32_t fs;
-    StreamBufferHandle_t src = source_start(&fs);   // core 0: USB, MP3 or tone
+    StreamBufferHandle_t src = source_start();      // core 0: USB audio
 
-    dsp_init((float)fs, &p);
-    audio_start(fs, src);                           // core 1, starts MUTED
+    dsp_init((float)SRC_SAMPLE_RATE, &p);
+    audio_start(SRC_SAMPLE_RATE, src);              // core 1, starts MUTED
     leds_start();
     ui_start(why);
 
@@ -50,7 +47,4 @@ void app_main(void)
     for (int i = 0; i < 100 && !audio_is_running(); i++) vTaskDelay(pdMS_TO_TICKS(10));
     audio_mute(MUTE_BOOT, false);
     ESP_LOGI(TAG, "boot mute released");
-
-    dsp_print_coeffs();
-    console_start();
 }
