@@ -1,4 +1,5 @@
-// Classic 5x7 ASCII font, taken from Adafruit_GFX (glcdfont.c).
+// Classic 5x7 ASCII font, taken from Adafruit_GFX (glcdfont.c):
+// https://github.com/adafruit/Adafruit-GFX-Library/blob/master/glcdfont.c
 // Each glyph is 5 bytes = 5 columns, left to right; bit 0 is the top row.
 //
 // Software License Agreement (BSD License)

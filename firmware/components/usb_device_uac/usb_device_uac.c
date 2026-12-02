@@ -469,11 +469,6 @@ static void usb_spk_task(void *pvParam)
     }
 }
 
-size_t uac_device_spk_fifo_level(void)
-{
-    return (s_uac_device && s_uac_device->spk_active) ? (size_t)tud_audio_available() : 0;
-}
-
 bool uac_device_spk_active(void)
 {
     return s_uac_device && s_uac_device->spk_active;

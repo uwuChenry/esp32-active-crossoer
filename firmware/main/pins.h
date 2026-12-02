@@ -25,6 +25,3 @@
 #define PIN_BUTTON    GPIO_NUM_17
 #define PIN_LED_RUN   GPIO_NUM_2
 #define PIN_LED_MUTE  GPIO_NUM_1
-
-// Scope timing pin: high while the audio task computes a block.
-#define PIN_SCOPE     GPIO_NUM_8

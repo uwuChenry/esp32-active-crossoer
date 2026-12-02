@@ -20,5 +20,3 @@ bool button_confirm_press(void);
 // After a confirmed press: returns BUTTON_LONG as soon as the button has been
 // held BUTTON_LONG_MS, or BUTTON_SHORT if it is released before that.
 button_event_t button_wait_release(void);
-
-bool button_is_down(void);
