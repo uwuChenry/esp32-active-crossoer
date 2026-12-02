@@ -12,7 +12,6 @@
 #include <string.h>
 #include "freertos/task.h"
 #include "driver/i2s_std.h"
-#include "driver/gpio.h"
 #include "esp_cpu.h"
 #include "esp_log.h"
 #include "esp_task_wdt.h"
@@ -95,7 +94,6 @@ static void audio_task(void *arg)
             for (;;) { }                          // watchdog demo: hang without feeding
         }
 
-        gpio_set_level(PIN_SCOPE, 1);
         uint32_t t0 = esp_cpu_get_cycle_count();
 
         // 1. Input. Only take whole blocks, so L/R alignment can never slip.
@@ -145,7 +143,6 @@ static void audio_task(void *arg)
 
         uint32_t dt = esp_cpu_get_cycle_count() - t0;
         if (dt > s_max_cycles) s_max_cycles = dt;
-        gpio_set_level(PIN_SCOPE, 0);
 
         // 4. Output. Blocks until DMA has room: this paces the loop.
         size_t written = 0;
@@ -161,13 +158,6 @@ void audio_start(uint32_t sample_rate, StreamBufferHandle_t src)
     s_prime_bytes = xStreamBufferSpacesAvailable(src) / 2;
     s_prime_bytes -= s_prime_bytes % BLOCK_BYTES_IN;
     s_mute_step = 1000.0f / (AUDIO_MUTE_RAMP_MS * (float)sample_rate);
-
-    gpio_config_t io = {
-        .pin_bit_mask = 1ULL << PIN_SCOPE,
-        .mode = GPIO_MODE_OUTPUT,
-    };
-    ESP_ERROR_CHECK(gpio_config(&io));
-    gpio_set_level(PIN_SCOPE, 0);
 
     i2s_init(sample_rate);
     ESP_LOGI(TAG, "I2S up: %lu Hz, 32-bit stereo, BCK=%d WS=%d DOUT=%d (muted until ready)",

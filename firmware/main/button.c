@@ -61,8 +61,3 @@ button_event_t button_wait_release(void)
     }
     return BUTTON_SHORT;
 }
-
-bool button_is_down(void)
-{
-    return gpio_get_level(PIN_BUTTON) == 0;
-}

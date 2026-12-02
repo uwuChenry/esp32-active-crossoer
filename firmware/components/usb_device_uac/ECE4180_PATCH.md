@@ -16,5 +16,4 @@ Patch (search for `ECE4180 PATCH` in usb_device_uac.c):
   block until the application's I2S-paced buffer has room. While it blocks, data
   waits in the FIFO; the FIFO level now tracks host-vs-I2S rate, and TinyUSB's
   feedback (proportional control around half full) locks the host to the S3 clock.
-- Added `uac_device_spk_fifo_level()` and `uac_device_spk_active()` for the
-  status screen.
+- Added `uac_device_spk_active()` for the status screen.

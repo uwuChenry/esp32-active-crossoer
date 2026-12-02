@@ -48,9 +48,6 @@ esp_err_t uac_device_init(uac_device_config_t *config);
 
 /* ECE4180 PATCH additions */
 
-/** Bytes currently waiting in the speaker FIFO (feedback set-point is half its depth). */
-size_t uac_device_spk_fifo_level(void);
-
 /** True while the host has the speaker interface open (i.e. is streaming). */
 bool uac_device_spk_active(void);
 

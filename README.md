@@ -41,8 +41,11 @@ Built as the final project for ECE 4180 (Embedded Systems Design).
 - ESP32-S3 dev board (8 MB flash)
 - PCM5102A I2S DAC module
 - ST7789 240x240 SPI LCD
-- Rotary encoder, push button, 2 LEDs
-- Two-way speaker with external amplifiers for the woofer and tweeter
+- CUI AMT103 encoder (5 V, through 4.7k/10k dividers), push button, 2 LEDs
+  with 330 Ω resistors
+- Two-way speaker driven by one stereo amplifier (L = woofer, R = tweeter)
+
+Full schematic: see the circuit diagram submitted with this report.
 
 ### Pin map
 
@@ -58,13 +61,12 @@ The single source of truth is [`firmware/main/pins.h`](firmware/main/pins.h).
 | I2S BCK        | 4    | No MCLK; the DAC derives it from BCK    |
 | I2S WS (LCK)   | 5    |                                         |
 | I2S DOUT (DIN) | 6    |                                         |
-| DAC XMT        | 7    | Unused; tied to 3V3, mute is in software |
-| Encoder A      | 36   | Shared with PSRAM pins; keep PSRAM off  |
+| DAC XMT        | —    | Tied to 3V3; mute is in software        |
+| Encoder A      | 36   | Shared with PSRAM pins; keep PSRAM off. 4.7k/10k divider (5 V → 3.4 V) |
 | Encoder B      | 37   |                                         |
 | Button         | 17   |                                         |
 | RUN LED        | 2    |                                         |
 | MUTE LED       | 1    |                                         |
-| Scope timing   | 8    | High while the audio task computes      |
 
 ## Building and flashing
 
@@ -90,6 +92,16 @@ firmware/
   partitions.csv           NVS (presets) + 2 MB app
   sdkconfig.defaults       project configuration
 ```
+
+## Libraries and sources
+
+| Library / source | Used for | Changes |
+|------------------|----------|---------|
+| [ESP-IDF v5.5](https://github.com/espressif/esp-idf) | FreeRTOS, I2S, SPI + `esp_lcd` (ST7789), PCNT, LEDC, GPIO, NVS, task watchdog | None |
+| [espressif/usb_device_uac 1.3.2](https://components.espressif.com/components/espressif/usb_device_uac) | USB Audio Class speaker device | Patched local copy in `firmware/components/usb_device_uac`: the speaker FIFO is drained at the I2S rate instead of the host's packet rate, so the feedback endpoint locks the computer to the ESP32-S3's I2S clock; added `uac_device_spk_active()`. See [`ECE4180_PATCH.md`](firmware/components/usb_device_uac/ECE4180_PATCH.md). |
+| [TinyUSB](https://github.com/hathach/tinyusb) (via [espressif/tinyusb](https://components.espressif.com/components/espressif/tinyusb)) | USB device stack, pulled in by `usb_device_uac` | None |
+| [Adafruit-GFX-Library `glcdfont.c`](https://github.com/adafruit/Adafruit-GFX-Library/blob/master/glcdfont.c) | 5x7 bitmap font for the LCD (`firmware/main/font5x7.h`) | Copied as a C array; BSD license kept in the file |
+| [RBJ Audio EQ Cookbook](https://www.w3.org/TR/audio-eq-cookbook/) | Biquad formulas for the PEQ and LR4 filters (`firmware/main/dsp.c`) | Formulas only, no code copied |
 
 ## License
 
