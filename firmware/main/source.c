@@ -45,7 +45,7 @@ static void usb_set_mute(uint32_t mute, void *ctx)
 // Called from the UAC speaker task with 1 ms of audio: 24-bit samples,
 // MSB-aligned in 32-bit slots, i.e. already full-scale int32. Passed through
 // untouched. Blocking here is the point: it paces the FIFO drain to the I2S
-// clock (see ECE4180_PATCH.md).
+// clock 
 static esp_err_t usb_output(uint8_t *buf, size_t len, void *ctx)
 {
     xStreamBufferSend(s_sb, buf, len, portMAX_DELAY);
