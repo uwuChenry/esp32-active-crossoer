@@ -1,9 +1,5 @@
-// Crossover DSP. Coefficients follow the RBJ Audio EQ Cookbook and are computed
-// in double precision outside the audio task, then stored as float.
-//
-// LR4 = two identical 2nd-order Butterworth sections (Q = 1/sqrt(2)) per side.
-// The LR4 low-pass and high-pass outputs are in phase and sum to an all-pass
-// (flat magnitude), so no polarity flip is needed on the tweeter.
+// biquads from the RBJ cookbook, computed in double off the audio task.
+// LR4 = 2x butterworth (Q 0.707) per side, LP+HP sum flat.
 
 #include "dsp.h"
 
@@ -16,41 +12,37 @@
 
 static const char *TAG = "dsp";
 
-#define RING_LEN 256                 // power of two > DSP_DELAY_MAX
+#define RING_LEN 256                 // pow2 > DSP_DELAY_MAX
 #define RING_MASK (RING_LEN - 1)
 
 typedef struct { float b0, b1, b2, a1, a2; } bq_t;
 typedef struct { float z1, z2; } bq_state_t;
 
 typedef struct {
-    float pre;                       // 0.5 (downmix) x headroom
+    float pre;                       // 0.5 mono * headroom
     bq_t  peq[DSP_NUM_PEQ];
     bool  peq_on[DSP_NUM_PEQ];
     bool  eq_bypass;
-    bq_t  lp, hp;                    // each used twice (LR4)
-    float gain[2];                   // linear, includes polarity and volume
+    bq_t  lp, hp;                    // each run twice
+    float gain[2];                   // incl polarity + volume
     int   delay[2];
-    float xover_hz;                  // effective (clamped)
+    float xover_hz;                  // clamped
 } coeffs_t;
 
-// Double-buffered coefficient sets. The audio task reads s_active once per
-// block and reports it back in s_in_use; the spare is only rewritten after the
-// audio task has moved on to the newest set.
+// double buffered. audio task acks the set it's using in s_in_use
 static coeffs_t s_set[2];
 static const coeffs_t *volatile s_active;
 static const coeffs_t *volatile s_in_use;
 
 static float s_fs;
 static dsp_params_t s_params;
-static SemaphoreHandle_t s_lock;     // serialises dsp_set_params callers
+static SemaphoreHandle_t s_lock;     // writers only
 
-// Audio-task state.
+// audio task state
 static bq_state_t s_peq_st[DSP_NUM_PEQ];
 static bq_state_t s_lp_st[2], s_hp_st[2];
 static float s_ring[2][RING_LEN];
 static uint32_t s_widx;
-
-// ---------- coefficient design ----------
 
 static double db_to_lin(double db) { return pow(10.0, db / 20.0); }
 
@@ -110,8 +102,7 @@ static bq_t design_highshelf(double fs, double f, double q, double gain_db)
                    (A + 1) - (A - 1) * cw - k);
 }
 
-// Clamp the gains in the stored params (not just the coefficients), so a preset
-// saved under older, wider limits shows its real value on the LCD.
+// clamp the stored params too so old presets show the real value
 static void limit_gains(dsp_params_t *p)
 {
     for (int k = 0; k < DSP_NUM_PEQ; k++)
@@ -124,7 +115,7 @@ static void compute(coeffs_t *c, const dsp_params_t *p)
 {
     const double nyq_safe = 0.45 * s_fs;
 
-    // Safety: the tweeter high-pass can never go below XOVER_MIN_HZ.
+    // tweeter protection
     double fc = clampd(p->xover_hz, XOVER_MIN_HZ, nyq_safe);
     c->xover_hz = (float)fc;
     c->lp = design_lowpass(s_fs, fc, M_SQRT1_2);
@@ -134,7 +125,7 @@ static void compute(coeffs_t *c, const dsp_params_t *p)
         const peq_band_t *b = &p->peq[k];
         double f = clampd(b->hz, 20.0, nyq_safe);
         double q = clampd(b->q, 0.1, 10.0);
-        double g = b->gain_db;       // already limited by limit_gains()
+        double g = b->gain_db;
         switch (b->type) {
         case PEQ_LOWSHELF:  c->peq[k] = design_lowshelf(s_fs, f, q, g);  break;
         case PEQ_HIGHSHELF: c->peq[k] = design_highshelf(s_fs, f, q, g); break;
@@ -157,7 +148,6 @@ void dsp_default_params(dsp_params_t *p)
 {
     memset(p, 0, sizeof(*p));
     p->xover_hz = XOVER_HZ;
-    // All bands off and flat; ready to be turned on from the menu.
     p->peq[0] = (peq_band_t){ .on = false, .type = PEQ_LOWSHELF,  .hz = 100.0f,  .q = 0.707f, .gain_db = 0.0f };
     p->peq[1] = (peq_band_t){ .on = false, .type = PEQ_PEAK,      .hz = 1000.0f, .q = 1.0f,   .gain_db = 0.0f };
     p->peq[2] = (peq_band_t){ .on = false, .type = PEQ_HIGHSHELF, .hz = 8000.0f, .q = 0.707f, .gain_db = 0.0f };
@@ -191,14 +181,13 @@ void dsp_set_params(const dsp_params_t *in)
 
     xSemaphoreTake(s_lock, portMAX_DELAY);
 
-    // Wait (max ~20 ms) until the audio task is using the newest set, so the
-    // spare is guaranteed idle before we overwrite it.
+    // wait for the audio task to pick up the newest set so the spare is free
     for (int i = 0; i < 20 && s_in_use != s_active; i++) vTaskDelay(1);
 
     coeffs_t *spare = (s_active == &s_set[0]) ? &s_set[1] : &s_set[0];
     compute(spare, p);
     s_params = *p;
-    __sync_synchronize();            // coefficients land before the pointer
+    __sync_synchronize();            // coeffs before pointer
     s_active = spare;
 
     xSemaphoreGive(s_lock);
@@ -213,11 +202,9 @@ void dsp_get_params(dsp_params_t *p)
 
 float dsp_xover_hz(void) { return s_active->xover_hz; }
 
-// ---------- audio path (core 1) ----------
-
+// TDF-II
 static inline float bq_run(const bq_t *c, bq_state_t *s, float x)
 {
-    // Transposed direct form II
     float y = c->b0 * x + s->z1;
     s->z1 = c->b1 * x - c->a1 * y + s->z2;
     s->z2 = c->b2 * x - c->a2 * y;
@@ -226,11 +213,10 @@ static inline float bq_run(const bq_t *c, bq_state_t *s, float x)
 
 void dsp_process(const float *in_lr, float *out_wt, int frames)
 {
-    const coeffs_t *c = s_active;    // read once per block
+    const coeffs_t *c = s_active;
     s_in_use = c;
 
-    // Which PEQ bands run this block. Idle bands get their state cleared so
-    // they start clean (no stale ringing) when switched back on.
+    // clear state of off bands so they start clean
     bool run[DSP_NUM_PEQ];
     for (int k = 0; k < DSP_NUM_PEQ; k++) {
         run[k] = c->peq_on[k] && !c->eq_bypass;

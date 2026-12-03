@@ -1,11 +1,6 @@
-// Quadrature decoding in hardware: two PCNT channels count every edge of A and
-// B, using the other signal's level to decide direction (x4 decoding). The CPU
-// only reads the counter, so no edges are missed however fast the knob turns.
-//
-// The AMT103 has push-pull 5 V outputs; each goes through a 4.7k (series) /
-// 10k (to GND) divider. The internal pull-DOWN is enabled so the inputs sit low
-// (no phantom counts) before the encoder is wired; with the divider fitted it
-// barely changes the high level (~3.2 V).
+// x4 quadrature decode in the PCNT peripheral
+// AMT103 is 5V push-pull, through a 4.7k/10k divider. pulldowns on so the pins
+// sit low with nothing connected.
 
 #include "encoder.h"
 
@@ -23,8 +18,7 @@ static int s_steps_reported;
 
 void encoder_init(void)
 {
-    // accum_count: the driver extends the 16-bit hardware counter in software
-    // each time it hits a limit, so pcnt_unit_get_count() never wraps.
+    // accum_count extends the 16-bit counter so it never wraps
     pcnt_unit_config_t unit_cfg = {
         .high_limit = PCNT_LIMIT,
         .low_limit = -PCNT_LIMIT,
@@ -34,7 +28,6 @@ void encoder_init(void)
     ESP_ERROR_CHECK(pcnt_unit_add_watch_point(s_unit, PCNT_LIMIT));
     ESP_ERROR_CHECK(pcnt_unit_add_watch_point(s_unit, -PCNT_LIMIT));
 
-    // Ignore pulses shorter than 1 us (noise on the wires).
     pcnt_glitch_filter_config_t filter = { .max_glitch_ns = 1000 };
     ESP_ERROR_CHECK(pcnt_unit_set_glitch_filter(s_unit, &filter));
 
@@ -53,7 +46,6 @@ void encoder_init(void)
     ESP_ERROR_CHECK(pcnt_channel_set_level_action(ch_b, PCNT_CHANNEL_LEVEL_ACTION_KEEP,
                                                   PCNT_CHANNEL_LEVEL_ACTION_INVERSE));
 
-    // Internal pull-up OFF (the divider sets the level), pull-down ON (see top).
     gpio_pullup_dis(PIN_ENC_A);
     gpio_pullup_dis(PIN_ENC_B);
     gpio_pulldown_en(PIN_ENC_A);
@@ -70,9 +62,7 @@ int encoder_take_steps(void)
     int count = 0;
     pcnt_unit_get_count(s_unit, &count);
 
-    // x4 decoding: 4 * ENC_PPR counts per turn. Scale the absolute count to
-    // steps (floor, so it behaves the same in both directions) and report
-    // only the change; the fractional part simply carries over.
+    // counts -> steps, floored so both directions match. leftover carries over
     const int64_t counts_per_rev = 4LL * ENC_PPR;
     int64_t num = (int64_t)count * ENC_STEPS_PER_REV;
     int64_t total = num >= 0 ? num / counts_per_rev : -((-num + counts_per_rev - 1) / counts_per_rev);

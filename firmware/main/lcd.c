@@ -1,12 +1,4 @@
-// ST7789 240x240 over SPI using ESP-IDF's esp_lcd driver, plus a tiny text renderer.
-//
-// Drawing goes through one DMA strip buffer (240 x 32 px). Each draw waits for
-// its DMA transfer to finish before the buffer is reused.
-//
-// Troubleshooting (from the plan):
-//   - Screen stays black/garbled -> try LCD_SPI_MODE 3, or lower LCD_PCLK_HZ.
-//   - Colours inverted (white looks black) -> flip LCD_INVERT.
-//   - Red and blue swapped -> use LCD_RGB_ELEMENT_ORDER_BGR.
+// ST7789 240x240 over SPI (esp_lcd), drawn through one 240x32 DMA strip
 
 #include "lcd.h"
 
@@ -23,15 +15,15 @@
 #include "font5x7.h"
 
 #define LCD_HOST      SPI2_HOST
-#define LCD_PCLK_HZ   (40 * 1000 * 1000)   // drop to 20 MHz if long jumper wires glitch
+#define LCD_PCLK_HZ   (40 * 1000 * 1000)
 #define LCD_SPI_MODE  0
-#define LCD_INVERT    true                 // IPS ST7789 panels usually need inversion on
+#define LCD_INVERT    true
 #define STRIP_ROWS    32
 
 static const char *TAG = "lcd";
 
 static esp_lcd_panel_handle_t s_panel;
-static uint16_t *s_buf;                    // DMA-capable, LCD_W * STRIP_ROWS pixels
+static uint16_t *s_buf;
 static SemaphoreHandle_t s_done;
 
 static bool on_color_done(esp_lcd_panel_io_handle_t io, esp_lcd_panel_io_event_data_t *e,
@@ -42,7 +34,7 @@ static bool on_color_done(esp_lcd_panel_io_handle_t io, esp_lcd_panel_io_event_d
     return woken == pdTRUE;
 }
 
-// SPI sends bytes in memory order, but the ST7789 wants RGB565 high byte first.
+// panel wants high byte first
 static inline uint16_t swap16(uint16_t c) { return (uint16_t)((c >> 8) | (c << 8)); }
 
 static void blit(int x, int y, int w, int h)
@@ -133,11 +125,11 @@ void lcd_draw_text(int x, int y, const char *s, int scale, uint16_t fg, uint16_t
 
     const uint16_t f = swap16(fg), b = swap16(bg);
     for (int row = 0; row < h; row++) {
-        const int fy = row / scale;              // font row 0..7
+        const int fy = row / scale;
         uint16_t *line = s_buf + row * w;
         for (int ci = 0; ci < n; ci++) {
             const uint8_t *glyph = &font5x7[(uint8_t)s[ci] * 5];
-            for (int col = 0; col < 6; col++) {  // column 5 = 1 px gap
+            for (int col = 0; col < 6; col++) {  // col 5 = gap
                 bool on = col < 5 && ((glyph[col] >> fy) & 1);
                 uint16_t px = on ? f : b;
                 uint16_t *dst = line + (ci * 6 + col) * scale;

@@ -4,8 +4,8 @@
 #include "esp_attr.h"
 #include "pins.h"
 
-#define DEBOUNCE_MS   30    // wait this long, then the contacts have settled
-#define LOCKOUT_MS    150   // ignore new presses this soon after the last one
+#define DEBOUNCE_MS   30
+#define LOCKOUT_MS    150
 
 static TaskHandle_t s_notify;
 static TickType_t s_last_press;
@@ -26,7 +26,7 @@ void button_init(TaskHandle_t notify_task)
         .mode = GPIO_MODE_INPUT,
         .pull_up_en = GPIO_PULLUP_ENABLE,
         .pull_down_en = GPIO_PULLDOWN_DISABLE,
-        .intr_type = GPIO_INTR_NEGEDGE,      // pressed = pulled to GND
+        .intr_type = GPIO_INTR_NEGEDGE,      // active low
     };
     ESP_ERROR_CHECK(gpio_config(&io));
     ESP_ERROR_CHECK(gpio_install_isr_service(0));
@@ -36,9 +36,9 @@ void button_init(TaskHandle_t notify_task)
 bool button_confirm_press(void)
 {
     vTaskDelay(pdMS_TO_TICKS(DEBOUNCE_MS));
-    ulTaskNotifyTake(pdTRUE, 0);             // drop notifications from the bounce
+    ulTaskNotifyTake(pdTRUE, 0);             // drop bounce notifications
 
-    // Release bounce also makes falling edges, but by now the pin reads high.
+    // release bounce, pin is already high
     if (gpio_get_level(PIN_BUTTON) != 0) return false;
 
     TickType_t now = xTaskGetTickCount();
@@ -49,9 +49,7 @@ bool button_confirm_press(void)
 
 button_event_t button_wait_release(void)
 {
-    // Called right after button_confirm_press(): the button is down.
-    // A long press is reported while still held; the later release only makes
-    // bounce edges, which button_confirm_press() rejects (pin reads high).
+    // long press fires while still held
     TickType_t start = xTaskGetTickCount();
     while (gpio_get_level(PIN_BUTTON) == 0) {
         if (xTaskGetTickCount() - start >= pdMS_TO_TICKS(BUTTON_LONG_MS)) {
