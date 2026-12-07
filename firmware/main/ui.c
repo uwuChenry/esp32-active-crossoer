@@ -1,8 +1,4 @@
-// UI task: home screen, settings menu, button + encoder input.
-//
-// Every setting change goes through dsp_get_params() / dsp_set_params(), so
-// coefficients are always recomputed outside the audio task and swapped in
-// atomically.
+// ui task (core 0): lcd, menu, button, encoder. all settings go through dsp_set_params()
 
 #include "ui.h"
 
@@ -24,30 +20,27 @@
 
 static const char *TAG = "ui";
 
-#define POLL_MS          15       // encoder poll / UI loop period
-#define REFRESH_MS       500      // home screen stats refresh
-#define MENU_TIMEOUT_MS  30000    // back to home after this long without input
-#define TOAST_MS         1500
-#define MENU_CLICKS_PER_ROW  2    // encoder clicks per menu row (value editing stays 1:1)
+#define POLL_MS 15
+#define REFRESH_MS 500
+#define MENU_TIMEOUT_MS 30000
+#define TOAST_MS 1500
+#define MENU_CLICKS_PER_ROW 2
 
-#define C_TITLE_BG  RGB565(0, 0, 120)
-#define C_DIM       RGB565(90, 90, 90)
+#define C_TITLE_BG RGB565(0, 0, 120)
+#define C_DIM RGB565(90, 90, 90)
 
-// ============================================================ parameters
+static dsp_params_t P; // menu copy
 
-static dsp_params_t P;            // working copy for the menu
-
-static void p_get(void)   { dsp_get_params(&P); }
+static void p_get(void) { dsp_get_params(&P); }
 static void p_apply(void) { dsp_set_params(&P); }
 
-// Step helpers: move v by `dir` steps and stop at the ends.
 static float step_add(float v, int dir, float step, float lo, float hi)
 {
     float n = v + dir * step;
     return n > hi ? hi : (n < lo ? lo : n);
 }
 
-// Multiplicative step (frequencies, Q): `oct` octaves per step.
+// oct octaves per step
 static float step_mul(float v, int dir, float oct, float lo, float hi)
 {
     float n = v * powf(2.0f, dir * oct);
@@ -67,33 +60,43 @@ static int cycle(int v, int dir, int count)
 
 static void fmt_hz(float hz, char *o, size_t n)
 {
-    if (hz >= 10000.0f)     snprintf(o, n, "%.1fk", hz / 1000.0f);
-    else if (hz >= 1000.0f) snprintf(o, n, "%.2fk", hz / 1000.0f);
-    else                    snprintf(o, n, "%.0fHz", hz);
+    if (hz >= 10000.0f)
+        snprintf(o, n, "%.1fk", hz / 1000.0f);
+    else if (hz >= 1000.0f)
+        snprintf(o, n, "%.2fk", hz / 1000.0f);
+    else
+        snprintf(o, n, "%.0fHz", hz);
 }
 
-// ============================================================ menu items
-
-typedef enum { IT_SUB, IT_VAL, IT_TOGGLE, IT_ACTION, IT_BACK } kind_t;
+typedef enum
+{
+    IT_SUB,
+    IT_VAL,
+    IT_TOGGLE,
+    IT_ACTION,
+    IT_BACK
+} kind_t;
 
 typedef struct menu_s menu_t;
-typedef struct {
+typedef struct
+{
     const char *label;
     kind_t kind;
-    const menu_t *sub;                                 // IT_SUB
-    void (*fmt)(int ctx, char *out, size_t n);         // value text (may be NULL)
-    void (*step)(int ctx, int dir);                    // IT_VAL adjust / IT_TOGGLE flip
-    void (*act)(int ctx);                              // IT_ACTION
+    const menu_t *sub;
+    void (*fmt)(int ctx, char *out, size_t n);
+    void (*step)(int ctx, int dir);
+    void (*act)(int ctx);
     int ctx;
 } item_t;
 
-struct menu_s {
+struct menu_s
+{
     const char *title;
     const item_t *items;
     int n;
 };
 
-static int  s_slot;               // preset slot chosen in the Presets menu
+static int s_slot;
 static char s_toast[40];
 static TickType_t s_toast_until;
 
@@ -103,15 +106,14 @@ static void toast(const char *msg)
     s_toast_until = xTaskGetTickCount() + pdMS_TO_TICKS(TOAST_MS);
 }
 
-// --- crossover / volume / bypass / output / mute
-static void fmt_xover(int c, char *o, size_t n)  { fmt_hz(dsp_xover_hz(), o, n); }
+static void fmt_xover(int c, char *o, size_t n) { fmt_hz(dsp_xover_hz(), o, n); }
 static void step_xover(int c, int d)
 {
     p_get();
     P.xover_hz = step_add(P.xover_hz, d, 10.0f, XOVER_MIN_HZ, 5000.0f);
     p_apply();
 }
-static void fmt_vol(int c, char *o, size_t n)    { snprintf(o, n, "%.1fdB", P.volume_db); }
+static void fmt_vol(int c, char *o, size_t n) { snprintf(o, n, "%.1fdB", P.volume_db); }
 static void step_vol(int c, int d)
 {
     p_get();
@@ -119,14 +121,23 @@ static void step_vol(int c, int d)
     p_apply();
 }
 static void fmt_bypass(int c, char *o, size_t n) { snprintf(o, n, "%s", P.eq_bypass ? "ON" : "off"); }
-static void step_bypass(int c, int d)   { p_get(); P.eq_bypass = !P.eq_bypass; p_apply(); }
+static void step_bypass(int c, int d)
+{
+    p_get();
+    P.eq_bypass = !P.eq_bypass;
+    p_apply();
+}
 
 static const char *out_mode_name(out_mode_t m)
 {
-    switch (m) {
-    case OUT_WOOFER_ONLY:  return "W only";
-    case OUT_TWEETER_ONLY: return "T only";
-    default:               return "W+T";
+    switch (m)
+    {
+    case OUT_WOOFER_ONLY:
+        return "W only";
+    case OUT_TWEETER_ONLY:
+        return "T only";
+    default:
+        return "W+T";
     }
 }
 static void fmt_outmode(int c, char *o, size_t n) { snprintf(o, n, "%s", out_mode_name(audio_get_out_mode())); }
@@ -134,43 +145,57 @@ static void step_outmode(int c, int d)
 {
     audio_set_out_mode((out_mode_t)cycle(audio_get_out_mode(), d, OUT_MODE_COUNT));
 }
-static void fmt_mute(int c, char *o, size_t n)   { snprintf(o, n, "%s", (audio_mute_mask() & MUTE_USER) ? "ON" : "off"); }
-static void step_mute(int c, int d)     { audio_mute(MUTE_USER, !(audio_mute_mask() & MUTE_USER)); }
+static void fmt_mute(int c, char *o, size_t n) { snprintf(o, n, "%s", (audio_mute_mask() & MUTE_USER) ? "ON" : "off"); }
+static void step_mute(int c, int d) { audio_mute(MUTE_USER, !(audio_mute_mask() & MUTE_USER)); }
 
-// --- PEQ band (ctx = band index)
-static void fmt_peq_on(int b, char *o, size_t n)   { snprintf(o, n, "%s", P.peq[b].on ? "ON" : "off"); }
-static void step_peq_on(int b, int d)     { p_get(); P.peq[b].on = !P.peq[b].on; p_apply(); }
+// ctx = band
+static void fmt_peq_on(int b, char *o, size_t n) { snprintf(o, n, "%s", P.peq[b].on ? "ON" : "off"); }
+static void step_peq_on(int b, int d)
+{
+    p_get();
+    P.peq[b].on = !P.peq[b].on;
+    p_apply();
+}
 static void fmt_peq_type(int b, char *o, size_t n)
 {
-    static const char *names[] = { "peak", "lo shelf", "hi shelf" };
+    static const char *names[] = {"peak", "lo shelf", "hi shelf"};
     snprintf(o, n, "%s", names[P.peq[b].type % PEQ_TYPE_COUNT]);
 }
 static void step_peq_type(int b, int d)
 {
-    p_get(); P.peq[b].type = (peq_type_t)cycle(P.peq[b].type, d, PEQ_TYPE_COUNT); p_apply();
+    p_get();
+    P.peq[b].type = (peq_type_t)cycle(P.peq[b].type, d, PEQ_TYPE_COUNT);
+    p_apply();
 }
-static void fmt_peq_hz(int b, char *o, size_t n)   { fmt_hz(P.peq[b].hz, o, n); }
+static void fmt_peq_hz(int b, char *o, size_t n) { fmt_hz(P.peq[b].hz, o, n); }
 static void step_peq_hz(int b, int d)
 {
-    // 1/12 octave per click
-    p_get(); P.peq[b].hz = step_mul(P.peq[b].hz, d, 1.0f / 12, 20.0f, 20000.0f); p_apply();
+    p_get();
+    P.peq[b].hz = step_mul(P.peq[b].hz, d, 1.0f / 12, 20.0f, 20000.0f);
+    p_apply();
 }
-static void fmt_peq_q(int b, char *o, size_t n)    { snprintf(o, n, "%.2f", P.peq[b].q); }
+static void fmt_peq_q(int b, char *o, size_t n) { snprintf(o, n, "%.2f", P.peq[b].q); }
 static void step_peq_q(int b, int d)
 {
-    p_get(); P.peq[b].q = step_mul(P.peq[b].q, d, 1.0f / 8, 0.3f, 8.0f); p_apply();
+    p_get();
+    P.peq[b].q = step_mul(P.peq[b].q, d, 1.0f / 8, 0.3f, 8.0f);
+    p_apply();
 }
 static void fmt_peq_gain(int b, char *o, size_t n) { snprintf(o, n, "%+.1fdB", P.peq[b].gain_db); }
 static void step_peq_gain(int b, int d)
 {
-    p_get(); P.peq[b].gain_db = step_add(P.peq[b].gain_db, d, 0.5f, PEQ_GAIN_MIN_DB, PEQ_GAIN_MAX_DB); p_apply();
+    p_get();
+    P.peq[b].gain_db = step_add(P.peq[b].gain_db, d, 0.5f, PEQ_GAIN_MIN_DB, PEQ_GAIN_MAX_DB);
+    p_apply();
 }
 
-// --- outputs (ctx = OUT_W / OUT_T)
-static void fmt_out_gain(int o_, char *o, size_t n)  { snprintf(o, n, "%+.1fdB", P.out[o_].gain_db); }
+// ctx = OUT_W / OUT_T
+static void fmt_out_gain(int o_, char *o, size_t n) { snprintf(o, n, "%+.1fdB", P.out[o_].gain_db); }
 static void step_out_gain(int o_, int d)
 {
-    p_get(); P.out[o_].gain_db = step_add(P.out[o_].gain_db, d, 0.5f, OUT_GAIN_MIN_DB, OUT_GAIN_MAX_DB); p_apply();
+    p_get();
+    P.out[o_].gain_db = step_add(P.out[o_].gain_db, d, 0.5f, OUT_GAIN_MIN_DB, OUT_GAIN_MAX_DB);
+    p_apply();
 }
 static void fmt_out_delay(int o_, char *o, size_t n)
 {
@@ -178,14 +203,20 @@ static void fmt_out_delay(int o_, char *o, size_t n)
 }
 static void step_out_delay(int o_, int d)
 {
-    p_get(); P.out[o_].delay = step_int(P.out[o_].delay, d, 0, DSP_DELAY_MAX); p_apply();
+    p_get();
+    P.out[o_].delay = step_int(P.out[o_].delay, d, 0, DSP_DELAY_MAX);
+    p_apply();
 }
-static void fmt_out_inv(int o_, char *o, size_t n)   { snprintf(o, n, "%s", P.out[o_].invert ? "INVERT" : "normal"); }
-static void step_out_inv(int o_, int d)     { p_get(); P.out[o_].invert = !P.out[o_].invert; p_apply(); }
+static void fmt_out_inv(int o_, char *o, size_t n) { snprintf(o, n, "%s", P.out[o_].invert ? "INVERT" : "normal"); }
+static void step_out_inv(int o_, int d)
+{
+    p_get();
+    P.out[o_].invert = !P.out[o_].invert;
+    p_apply();
+}
 
-// --- presets
-static void fmt_slot(int c, char *o, size_t n)  { snprintf(o, n, "P%d", s_slot); }
-static void step_slot(int c, int d)    { s_slot = cycle(s_slot, d, PRESET_SLOTS); }
+static void fmt_slot(int c, char *o, size_t n) { snprintf(o, n, "P%d", s_slot); }
+static void step_slot(int c, int d) { s_slot = cycle(s_slot, d, PRESET_SLOTS); }
 static void act_save(int c)
 {
     char msg[32];
@@ -198,42 +229,46 @@ static void act_load(int c)
 {
     char msg[32];
     esp_err_t err = preset_load(s_slot);
-    if (err == ESP_OK)                   snprintf(msg, sizeof(msg), "Loaded P%d", s_slot);
-    else if (err == ESP_ERR_NVS_NOT_FOUND) snprintf(msg, sizeof(msg), "P%d is empty", s_slot);
-    else                                 snprintf(msg, sizeof(msg), "Load P%d FAILED", s_slot);
+    if (err == ESP_OK)
+        snprintf(msg, sizeof(msg), "Loaded P%d", s_slot);
+    else if (err == ESP_ERR_NVS_NOT_FOUND)
+        snprintf(msg, sizeof(msg), "P%d is empty", s_slot);
+    else
+        snprintf(msg, sizeof(msg), "Load P%d FAILED", s_slot);
     toast(msg);
 }
 
-// --- watchdog demo: needs two presses within the toast time, so a stray
-// click can't reset the board in the middle of music.
+// wdt test, needs a double press
 static TickType_t s_wdt_armed_until;
 static void act_wdt(int c)
 {
     TickType_t now = xTaskGetTickCount();
-    if (s_wdt_armed_until && (int32_t)(now - s_wdt_armed_until) < 0) {
+    if (s_wdt_armed_until && (int32_t)(now - s_wdt_armed_until) < 0)
+    {
         s_wdt_armed_until = 0;
         toast("Audio task hung: reset in 2s");
         audio_wdt_test();
-    } else {
+    }
+    else
+    {
         s_wdt_armed_until = now + pdMS_TO_TICKS(TOAST_MS);
         toast("Press again to hang audio");
     }
 }
 
-// --- menu tables (sub-menus first so the main menu can point at them)
-#define PEQ_ITEMS(b) {                                                   \
-    { "On",     IT_TOGGLE, NULL, fmt_peq_on,   step_peq_on,   NULL, b }, \
-    { "Type",   IT_VAL,    NULL, fmt_peq_type, step_peq_type, NULL, b }, \
-    { "Freq",   IT_VAL,    NULL, fmt_peq_hz,   step_peq_hz,   NULL, b }, \
-    { "Q",      IT_VAL,    NULL, fmt_peq_q,    step_peq_q,    NULL, b }, \
-    { "Gain",   IT_VAL,    NULL, fmt_peq_gain, step_peq_gain, NULL, b }, \
-    { "< Back", IT_BACK,   NULL, NULL, NULL, NULL, 0 } }
+#define PEQ_ITEMS(b) {                                            \
+    {"On", IT_TOGGLE, NULL, fmt_peq_on, step_peq_on, NULL, b},    \
+    {"Type", IT_VAL, NULL, fmt_peq_type, step_peq_type, NULL, b}, \
+    {"Freq", IT_VAL, NULL, fmt_peq_hz, step_peq_hz, NULL, b},     \
+    {"Q", IT_VAL, NULL, fmt_peq_q, step_peq_q, NULL, b},          \
+    {"Gain", IT_VAL, NULL, fmt_peq_gain, step_peq_gain, NULL, b}, \
+    {"< Back", IT_BACK, NULL, NULL, NULL, NULL, 0}}
 
-#define OUT_ITEMS(o) {                                                      \
-    { "Gain",     IT_VAL,    NULL, fmt_out_gain,  step_out_gain,  NULL, o }, \
-    { "Delay",    IT_VAL,    NULL, fmt_out_delay, step_out_delay, NULL, o }, \
-    { "Polarity", IT_TOGGLE, NULL, fmt_out_inv,   step_out_inv,   NULL, o }, \
-    { "< Back",   IT_BACK,   NULL, NULL, NULL, NULL, 0 } }
+#define OUT_ITEMS(o) {                                                 \
+    {"Gain", IT_VAL, NULL, fmt_out_gain, step_out_gain, NULL, o},      \
+    {"Delay", IT_VAL, NULL, fmt_out_delay, step_out_delay, NULL, o},   \
+    {"Polarity", IT_TOGGLE, NULL, fmt_out_inv, step_out_inv, NULL, o}, \
+    {"< Back", IT_BACK, NULL, NULL, NULL, NULL, 0}}
 
 static const item_t peq1_items[] = PEQ_ITEMS(0);
 static const item_t peq2_items[] = PEQ_ITEMS(1);
@@ -241,66 +276,70 @@ static const item_t peq3_items[] = PEQ_ITEMS(2);
 static const item_t woof_items[] = OUT_ITEMS(OUT_W);
 static const item_t twee_items[] = OUT_ITEMS(OUT_T);
 static const item_t preset_items[] = {
-    { "Slot",   IT_VAL,    NULL, fmt_slot, step_slot, NULL,     0 },
-    { "Save",   IT_ACTION, NULL, NULL,     NULL,      act_save, 0 },
-    { "Load",   IT_ACTION, NULL, NULL,     NULL,      act_load, 0 },
-    { "< Back", IT_BACK,   NULL, NULL,     NULL,      NULL,     0 },
+    {"Slot", IT_VAL, NULL, fmt_slot, step_slot, NULL, 0},
+    {"Save", IT_ACTION, NULL, NULL, NULL, act_save, 0},
+    {"Load", IT_ACTION, NULL, NULL, NULL, act_load, 0},
+    {"< Back", IT_BACK, NULL, NULL, NULL, NULL, 0},
 };
 
 #define N(a) ((int)(sizeof(a) / sizeof((a)[0])))
-static const menu_t m_peq1   = { "PEQ 1",   peq1_items,   N(peq1_items) };
-static const menu_t m_peq2   = { "PEQ 2",   peq2_items,   N(peq2_items) };
-static const menu_t m_peq3   = { "PEQ 3",   peq3_items,   N(peq3_items) };
-static const menu_t m_woof   = { "Woofer",  woof_items,   N(woof_items) };
-static const menu_t m_twee   = { "Tweeter", twee_items,   N(twee_items) };
-static const menu_t m_preset = { "Presets", preset_items, N(preset_items) };
+static const menu_t m_peq1 = {"PEQ 1", peq1_items, N(peq1_items)};
+static const menu_t m_peq2 = {"PEQ 2", peq2_items, N(peq2_items)};
+static const menu_t m_peq3 = {"PEQ 3", peq3_items, N(peq3_items)};
+static const menu_t m_woof = {"Woofer", woof_items, N(woof_items)};
+static const menu_t m_twee = {"Tweeter", twee_items, N(twee_items)};
+static const menu_t m_preset = {"Presets", preset_items, N(preset_items)};
 
 static const item_t main_items[] = {
-    { "Crossover", IT_VAL,    NULL,      fmt_xover,   step_xover,   NULL, 0 },
-    { "Volume",    IT_VAL,    NULL,      fmt_vol,     step_vol,     NULL, 0 },
-    { "PEQ 1",     IT_SUB,    &m_peq1,   NULL,        NULL,         NULL, 0 },
-    { "PEQ 2",     IT_SUB,    &m_peq2,   NULL,        NULL,         NULL, 0 },
-    { "PEQ 3",     IT_SUB,    &m_peq3,   NULL,        NULL,         NULL, 0 },
-    { "EQ bypass", IT_TOGGLE, NULL,      fmt_bypass,  step_bypass,  NULL, 0 },
-    { "Woofer",    IT_SUB,    &m_woof,   NULL,        NULL,         NULL, 0 },
-    { "Tweeter",   IT_SUB,    &m_twee,   NULL,        NULL,         NULL, 0 },
-    { "Output",    IT_VAL,    NULL,      fmt_outmode, step_outmode, NULL, 0 },
-    { "Mute",      IT_TOGGLE, NULL,      fmt_mute,    step_mute,    NULL, 0 },
-    { "Presets",   IT_SUB,    &m_preset, NULL,        NULL,         NULL, 0 },
-    { "WDT test",  IT_ACTION, NULL,      NULL,        NULL,         act_wdt, 0 },
-    { "< Exit",    IT_BACK,   NULL,      NULL,        NULL,         NULL, 0 },
+    {"Crossover", IT_VAL, NULL, fmt_xover, step_xover, NULL, 0},
+    {"Volume", IT_VAL, NULL, fmt_vol, step_vol, NULL, 0},
+    {"PEQ 1", IT_SUB, &m_peq1, NULL, NULL, NULL, 0},
+    {"PEQ 2", IT_SUB, &m_peq2, NULL, NULL, NULL, 0},
+    {"PEQ 3", IT_SUB, &m_peq3, NULL, NULL, NULL, 0},
+    {"EQ bypass", IT_TOGGLE, NULL, fmt_bypass, step_bypass, NULL, 0},
+    {"Woofer", IT_SUB, &m_woof, NULL, NULL, NULL, 0},
+    {"Tweeter", IT_SUB, &m_twee, NULL, NULL, NULL, 0},
+    {"Output", IT_VAL, NULL, fmt_outmode, step_outmode, NULL, 0},
+    {"Mute", IT_TOGGLE, NULL, fmt_mute, step_mute, NULL, 0},
+    {"Presets", IT_SUB, &m_preset, NULL, NULL, NULL, 0},
+    {"WDT test", IT_ACTION, NULL, NULL, NULL, act_wdt, 0},
+    {"< Exit", IT_BACK, NULL, NULL, NULL, NULL, 0},
 };
-static const menu_t m_main = { "Settings", main_items, N(main_items) };
+static const menu_t m_main = {"Settings", main_items, N(main_items)};
 
-// ============================================================ menu state
+#define MAX_DEPTH 3
+#define ROWS 8
+#define ROW_Y0 36
+#define ROW_H 24
 
-#define MAX_DEPTH  3
-#define ROWS       8
-#define ROW_Y0     36
-#define ROW_H      24
+typedef struct
+{
+    const menu_t *m;
+    int cur;
+    int top;
+} level_t;
 
-typedef struct { const menu_t *m; int cur; int top; } level_t;
-
-static bool    s_in_menu;
-static bool    s_editing;
+static bool s_in_menu;
+static bool s_editing;
 static level_t s_stack[MAX_DEPTH];
-static int     s_depth;                 // index of current level
+static int s_depth;
 static TickType_t s_last_input;
 static esp_reset_reason_t s_reset_reason;
-static int     s_move_acc;              // encoder clicks not yet turned into a row move
+static int s_move_acc;
 
 static level_t *lvl(void) { return &s_stack[s_depth]; }
-
-// ============================================================ drawing
 
 static void draw_hint(void)
 {
     const char *h;
     uint16_t col = C_GREY;
-    if (s_toast_until && (int32_t)(xTaskGetTickCount() - s_toast_until) < 0) {
+    if (s_toast_until && (int32_t)(xTaskGetTickCount() - s_toast_until) < 0)
+    {
         h = s_toast;
         col = C_YELLOW;
-    } else {
+    }
+    else
+    {
         h = s_editing ? "turn: adjust   press/hold: done" : "turn: move  press: ok  hold: back";
     }
     char line[41];
@@ -312,10 +351,12 @@ static void draw_row(int idx)
 {
     level_t *L = lvl();
     int r = idx - L->top;
-    if (r < 0 || r >= ROWS) return;
+    if (r < 0 || r >= ROWS)
+        return;
     int y = ROW_Y0 + r * ROW_H;
 
-    if (idx >= L->m->n) {               // empty row below the last item
+    if (idx >= L->m->n)
+    {
         lcd_fill_rect(0, y, LCD_W, ROW_H, C_BLACK);
         return;
     }
@@ -325,10 +366,12 @@ static void draw_row(int idx)
     uint16_t fg = !sel ? (it->kind == IT_BACK ? C_DIM : C_WHITE) : C_BLACK;
 
     char val[16] = "";
-    if (it->fmt) it->fmt(it->ctx, val, sizeof(val));
-    else if (it->kind == IT_SUB) snprintf(val, sizeof(val), ">");
+    if (it->fmt)
+        it->fmt(it->ctx, val, sizeof(val));
+    else if (it->kind == IT_SUB)
+        snprintf(val, sizeof(val), ">");
 
-    // 19 characters at scale 2 (12 px each) starting at x = 6.
+    // 19 chars at scale 2
     char line[24];
     int vlen = (int)strlen(val);
     snprintf(line, sizeof(line), "%-*.*s%s", 19 - vlen, 19 - vlen, it->label, val);
@@ -346,26 +389,36 @@ static void draw_menu_full(void)
     lcd_draw_text(6, 7, title, 2, C_WHITE, C_TITLE_BG);
     lcd_fill_rect(0, 30, LCD_W, ROW_Y0 - 30, C_BLACK);
     p_get();
-    for (int i = L->top; i < L->top + ROWS; i++) draw_row(i);
+    for (int i = L->top; i < L->top + ROWS; i++)
+        draw_row(i);
     lcd_fill_rect(0, ROW_Y0 + ROWS * ROW_H, LCD_W, 228 - (ROW_Y0 + ROWS * ROW_H), C_BLACK);
     draw_hint();
 }
 
-// ---------- home screen
-
 static const char *reset_reason_str(esp_reset_reason_t r)
 {
-    switch (r) {
-    case ESP_RST_POWERON:  return "power-on";
-    case ESP_RST_EXT:      return "reset pin";
-    case ESP_RST_SW:       return "software";
-    case ESP_RST_PANIC:    return "PANIC";
-    case ESP_RST_INT_WDT:  return "INT WDT";
-    case ESP_RST_TASK_WDT: return "TASK WDT";
-    case ESP_RST_WDT:      return "WDT";
-    case ESP_RST_BROWNOUT: return "BROWNOUT";
-    case ESP_RST_USB:      return "usb";
-    default:               return "other";
+    switch (r)
+    {
+    case ESP_RST_POWERON:
+        return "power-on";
+    case ESP_RST_EXT:
+        return "reset pin";
+    case ESP_RST_SW:
+        return "software";
+    case ESP_RST_PANIC:
+        return "PANIC";
+    case ESP_RST_INT_WDT:
+        return "INT WDT";
+    case ESP_RST_TASK_WDT:
+        return "TASK WDT";
+    case ESP_RST_WDT:
+        return "WDT";
+    case ESP_RST_BROWNOUT:
+        return "BROWNOUT";
+    case ESP_RST_USB:
+        return "usb";
+    default:
+        return "other";
     }
 }
 
@@ -387,12 +440,16 @@ static void draw_home_volume(void)
     char line[24];
     p_get();
     int on = 0;
-    for (int k = 0; k < DSP_NUM_PEQ; k++) on += P.peq[k].on;
+    for (int k = 0; k < DSP_NUM_PEQ; k++)
+        on += P.peq[k].on;
     char preset[4] = "P-";
-    if (preset_current() >= 0) snprintf(preset, sizeof(preset), "P%d", preset_current());
+    if (preset_current() >= 0)
+        snprintf(preset, sizeof(preset), "P%d", preset_current());
     char eq[6];
-    if (P.eq_bypass) snprintf(eq, sizeof(eq), "BYP");
-    else             snprintf(eq, sizeof(eq), "%d/%d", on, DSP_NUM_PEQ);
+    if (P.eq_bypass)
+        snprintf(eq, sizeof(eq), "BYP");
+    else
+        snprintf(eq, sizeof(eq), "%d/%d", on, DSP_NUM_PEQ);
     snprintf(line, sizeof(line), "VOL%6.1f %s EQ%-4s", P.volume_db, preset, eq);
     lcd_draw_text(0, 106, line, 2, C_WHITE, C_BLACK);
 }
@@ -418,28 +475,29 @@ static void draw_home_dynamic(void)
     lcd_draw_text(0, 40, line, 2, C_WHITE, C_BLACK);
 
     snprintf(line, sizeof(line), "USB 48k %-11s",
-             !si.streaming ? "idle" : si.host_mute ? "host mute" : "PLAY");
+             !si.streaming ? "idle" : si.host_mute ? "host mute"
+                                                   : "PLAY");
     lcd_draw_text(0, 84, line, 2, C_WHITE, C_BLACK);
 
     draw_home_volume();
 
     uint32_t m = audio_mute_mask();
-    if (m == 0) {
+    if (m == 0)
+    {
         lcd_draw_text(0, 128, "PLAYING     ", 2, C_GREEN, C_BLACK);
-    } else {
+    }
+    else
+    {
         const char *why = (m & MUTE_SYSTEM) ? "MUTED save " : (m & MUTE_USER) ? "MUTED      "
-                                                                               : "MUTED boot ";
+                                                                              : "MUTED boot ";
         lcd_draw_text(0, 128, why, 2, C_RED, C_BLACK);
     }
 
-    // One diagnostics line: worst DSP time per 1 ms block, and underrun count.
     audio_stats_t st;
     audio_get_stats(&st);
     snprintf(line, sizeof(line), "dsp %" PRIu32 "us und %-6" PRIu32, st.dsp_us_max, st.underruns);
     lcd_draw_text(0, 156, line, 2, C_YELLOW, C_BLACK);
 }
-
-// ============================================================ navigation
 
 static void menu_open(void)
 {
@@ -447,7 +505,7 @@ static void menu_open(void)
     s_editing = false;
     s_move_acc = 0;
     s_depth = 0;
-    s_stack[0] = (level_t){ &m_main, 0, 0 };
+    s_stack[0] = (level_t){&m_main, 0, 0};
     s_slot = preset_current() < 0 ? 0 : preset_current();
     draw_menu_full();
 }
@@ -461,9 +519,12 @@ static void menu_close(void)
 
 static void menu_back(void)
 {
-    if (s_depth == 0) {
+    if (s_depth == 0)
+    {
         menu_close();
-    } else {
+    }
+    else
+    {
         s_depth--;
         draw_menu_full();
     }
@@ -475,14 +536,20 @@ static void menu_move(int delta)
     int old = L->cur;
     int n = L->m->n;
     L->cur = ((L->cur + delta) % n + n) % n;
-    if (L->cur == old) return;
+    if (L->cur == old)
+        return;
 
     int old_top = L->top;
-    if (L->cur < L->top) L->top = L->cur;
-    if (L->cur >= L->top + ROWS) L->top = L->cur - ROWS + 1;
-    if (L->top != old_top) {
+    if (L->cur < L->top)
+        L->top = L->cur;
+    if (L->cur >= L->top + ROWS)
+        L->top = L->cur - ROWS + 1;
+    if (L->top != old_top)
+    {
         draw_menu_full();
-    } else {
+    }
+    else
+    {
         p_get();
         draw_row(old);
         draw_row(L->cur);
@@ -493,16 +560,18 @@ static void menu_select(void)
 {
     level_t *L = lvl();
     const item_t *it = &L->m->items[L->cur];
-    switch (it->kind) {
+    switch (it->kind)
+    {
     case IT_SUB:
-        if (s_depth + 1 < MAX_DEPTH) {
+        if (s_depth + 1 < MAX_DEPTH)
+        {
             s_depth++;
-            s_stack[s_depth] = (level_t){ it->sub, 0, 0 };
+            s_stack[s_depth] = (level_t){it->sub, 0, 0};
             draw_menu_full();
         }
         break;
     case IT_VAL:
-        s_editing = !s_editing;      // enter or leave edit mode
+        s_editing = !s_editing;
         p_get();
         draw_row(L->cur);
         draw_hint();
@@ -514,7 +583,7 @@ static void menu_select(void)
         break;
     case IT_ACTION:
         it->act(it->ctx);
-        draw_hint();                 // shows the toast
+        draw_hint();
         break;
     case IT_BACK:
         menu_back();
@@ -522,43 +591,51 @@ static void menu_select(void)
     }
 }
 
-// ---------- input handlers
-
 static void on_turn(int steps)
 {
-    if (!s_in_menu) {                 // home: volume, 0.5 dB per click
+    if (!s_in_menu)
+    { // home: volume
         p_get();
         P.volume_db = step_add(P.volume_db, steps, 0.5f, -60.0f, 0.0f);
         p_apply();
         draw_home_volume();
         return;
     }
-    if (s_editing) {
-        // Multiple clicks in one poll: apply them one at a time (steps may be multiplicative).
+    if (s_editing)
+    {
+        // one at a time, steps can be multiplicative
         int dir = steps > 0 ? 1 : -1;
-        for (int i = 0; i < (steps > 0 ? steps : -steps); i++) {
+        for (int i = 0; i < (steps > 0 ? steps : -steps); i++)
+        {
             const item_t *it = &lvl()->m->items[lvl()->cur];
             it->step(it->ctx, dir);
         }
         p_get();
         draw_row(lvl()->cur);
-    } else {
-        // Half speed for moving the cursor. Leftover clicks carry over, but a
-        // change of direction drops them so reversing responds immediately.
-        if (s_move_acc * steps < 0) s_move_acc = 0;
+    }
+    else
+    {
+        // half speed, reset on direction change
+        if (s_move_acc * steps < 0)
+            s_move_acc = 0;
         s_move_acc += steps;
         int rows = s_move_acc / MENU_CLICKS_PER_ROW;
         s_move_acc -= rows * MENU_CLICKS_PER_ROW;
-        if (rows) menu_move(rows);
+        if (rows)
+            menu_move(rows);
     }
 }
 
 static void on_button(button_event_t ev)
 {
-    if (!s_in_menu) {
-        if (ev == BUTTON_SHORT) {
+    if (!s_in_menu)
+    {
+        if (ev == BUTTON_SHORT)
+        {
             menu_open();
-        } else {
+        }
+        else
+        {
             bool mute = !(audio_mute_mask() & MUTE_USER);
             audio_mute(MUTE_USER, mute);
             ESP_LOGI(TAG, "%s", mute ? "muted" : "unmuted");
@@ -566,12 +643,12 @@ static void on_button(button_event_t ev)
         return;
     }
 
-    // press = select / done, hold = back (or done while editing)
-    if (ev == BUTTON_SHORT || s_editing) menu_select();
-    else                                 menu_back();
+    // press = select, hold = back
+    if (ev == BUTTON_SHORT || s_editing)
+        menu_select();
+    else
+        menu_back();
 }
-
-// ============================================================ task
 
 static void ui_task(void *arg)
 {
@@ -584,32 +661,39 @@ static void ui_task(void *arg)
     bool toast_shown = false;
     s_last_input = xTaskGetTickCount();
 
-    for (;;) {
-        if (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(POLL_MS)) && button_confirm_press()) {
+    for (;;)
+    {
+        if (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(POLL_MS)) && button_confirm_press())
+        {
             s_last_input = xTaskGetTickCount();
             on_button(button_wait_release());
         }
 
         int steps = encoder_take_steps();
-        if (steps) {
+        if (steps)
+        {
             s_last_input = xTaskGetTickCount();
             on_turn(steps);
         }
 
         TickType_t now = xTaskGetTickCount();
 
-        if (s_in_menu) {
-            // Clear an expired toast once.
+        if (s_in_menu)
+        {
             bool toast_live = s_toast_until && (int32_t)(now - s_toast_until) < 0;
-            if (toast_shown && !toast_live) draw_hint();
+            if (toast_shown && !toast_live)
+                draw_hint();
             toast_shown = toast_live;
 
-            if (now - s_last_input > pdMS_TO_TICKS(MENU_TIMEOUT_MS)) menu_close();
+            if (now - s_last_input > pdMS_TO_TICKS(MENU_TIMEOUT_MS))
+                menu_close();
         }
 
-        if (now - last_refresh >= pdMS_TO_TICKS(REFRESH_MS)) {
+        if (now - last_refresh >= pdMS_TO_TICKS(REFRESH_MS))
+        {
             last_refresh = now;
-            if (!s_in_menu) {
+            if (!s_in_menu)
+            {
                 draw_home_mode();
                 draw_home_dynamic();
             }

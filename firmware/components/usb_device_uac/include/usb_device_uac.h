@@ -46,9 +46,7 @@ typedef struct  {
  */
 esp_err_t uac_device_init(uac_device_config_t *config);
 
-/* ECE4180 PATCH additions */
-
-/** True while the host has the speaker interface open (i.e. is streaming). */
+/* PATCH: true while the host is streaming */
 bool uac_device_spk_active(void);
 
 #ifdef __cplusplus

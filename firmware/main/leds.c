@@ -1,12 +1,3 @@
-// Status LEDs.
-//
-// PWM breathing: the LEDC peripheral switches the MUTE LED fully on/off 5000
-// times a second (too fast to see). The fraction of each period it is on (the
-// duty cycle) sets the perceived brightness. A small task changes the duty
-// every 20 ms along a smooth curve, so the LED fades up and down: "breathing".
-// The curve is squared because the eye's response to brightness isn't linear;
-// without it the LED would look like it sits near full brightness most of the time.
-
 #include "leds.h"
 
 #include <math.h>
@@ -25,24 +16,23 @@
 #define PWM_MAX_DUTY   ((1 << 13) - 1)
 
 #define TICK_MS        20
-#define BREATH_MS      2500        // one full fade-in + fade-out
+#define BREATH_MS      2500
 
 static void leds_task(void *arg)
 {
-    float phase = 0.0f;            // 0..1 through one breath
+    float phase = 0.0f;
     for (;;) {
-        // RUN LED: plain digital output.
         gpio_set_level(PIN_LED_RUN, audio_is_playing() ? 1 : 0);
 
-        // MUTE LED: PWM duty cycle.
+        // mute led breathes
         uint32_t duty = 0;
         if (audio_mute_mask() != 0) {
-            float b = 0.5f - 0.5f * cosf(6.2831853f * phase);   // 0 -> 1 -> 0, smooth
-            duty = (uint32_t)(b * b * PWM_MAX_DUTY);             // squared: perceptual
+            float b = 0.5f - 0.5f * cosf(6.2831853f * phase);
+            duty = (uint32_t)(b * b * PWM_MAX_DUTY);             // squared, eye isn't linear
             phase += (float)TICK_MS / BREATH_MS;
             if (phase >= 1.0f) phase -= 1.0f;
         } else {
-            phase = 0.0f;          // next mute starts from dark
+            phase = 0.0f;
         }
         ledc_set_duty(PWM_MODE, PWM_CHANNEL, duty);
         ledc_update_duty(PWM_MODE, PWM_CHANNEL);

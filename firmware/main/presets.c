@@ -1,8 +1,5 @@
-// Presets in NVS. Each slot is one blob: { version, size, dsp_params_t }.
-//
-// Flash writes stall both cores (the cache is turned off while flash is
-// written), so every write happens with the output muted and the I2S DMA
-// buffers already full of zeros. See audio_wait_silent().
+// presets in nvs, one blob per slot: { version, size, params }
+// flash writes stall both cores, so writes happen muted with the dma zeroed
 
 #include "presets.h"
 
@@ -49,9 +46,9 @@ static esp_err_t read_slot(nvs_handle_t h, int slot, dsp_params_t *out)
     if (err != ESP_OK) return err;
     if (len != sizeof(blob) || blob.version != DSP_PARAMS_VERSION ||
         blob.size != sizeof(dsp_params_t)) {
-        return ESP_ERR_INVALID_VERSION;   // saved by a different firmware layout
+        return ESP_ERR_INVALID_VERSION;   // old layout
     }
-    *out = blob.p;   // dsp_set_params() clamps every field, so bad values can't do harm
+    *out = blob.p;   // still clamped by dsp_set_params()
     return ESP_OK;
 }
 
@@ -124,7 +121,7 @@ esp_err_t preset_load(int slot)
         return err;
     }
 
-    // Mute across the parameter jump (and the "last" write below).
+    // muted for the param jump and the "last" write
     audio_mute(MUTE_SYSTEM, true);
     if (!audio_wait_silent(200)) ESP_LOGW(TAG, "output not silent before flash write");
     dsp_set_params(&p);

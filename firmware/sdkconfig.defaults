@@ -1,31 +1,25 @@
-# ESP32-S3 board: 8 MB flash (verified by esptool), run the CPU at full speed for DSP.
 CONFIG_IDF_TARGET="esp32s3"
 CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y
 CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
 
-# Custom partition table: NVS (presets) + 2 MB app.
 CONFIG_PARTITION_TABLE_CUSTOM=y
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
 
-# 1 ms tick so vTaskDelay(1) really is 1 ms.
 CONFIG_FREERTOS_HZ=1000
 
-# Task watchdog: the audio task feeds it every block. If it stalls for 2 s the
-# panic handler resets the chip (default is only to print a warning).
+# reset if the audio task stalls 2 s
 CONFIG_ESP_TASK_WDT_PANIC=y
 CONFIG_ESP_TASK_WDT_TIMEOUT_S=2
 
-# Serial logs on UART0 = the board's UART port.
-# The native USB port belongs to TinyUSB (USB audio), so no logs there.
+# logs on uart, native usb is used for audio
 CONFIG_ESP_CONSOLE_UART_DEFAULT=y
 CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
 
-# USB Audio Class device: stereo speaker only, 48 kHz, 24-bit (in 32-bit slots).
 CONFIG_UAC_SPEAKER_CHANNEL_NUM=2
 CONFIG_UAC_MIC_CHANNEL_NUM=0
 CONFIG_UAC_SAMPLE_RATE=48000
 CONFIG_UAC_BIT_RESOLUTION_24_IN_32=y
-# USB tasks on core 0 (core 1 is reserved for the audio task).
+# usb on core 0, core 1 is audio only
 CONFIG_UAC_TINYUSB_TASK_CORE=0
 CONFIG_UAC_TINYUSB_TASK_PRIORITY=10
 CONFIG_UAC_SPK_TASK_CORE=0

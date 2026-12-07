@@ -404,14 +404,8 @@ bool tud_audio_rx_done_isr(uint8_t rhport, uint16_t n_bytes_received, uint8_t fu
     }
     last_time = now;
 
-    // ECE4180 PATCH: don't drain the FIFO here. The original code read exactly
-    // 1 ms of audio per received packet, which drains the FIFO at the HOST's
-    // rate, so the FIFO-count feedback never saw the device's I2S clock.
-    // Now usb_spk_task drains it, paced by the application (output_cb blocks
-    // until the I2S-clocked audio task has room). The FIFO level then reflects
-    // host-vs-I2S rate and the feedback endpoint locks the host to our clock.
     if (new_play) {
-        // Start draining once the FIFO reaches the feedback set-point (half full).
+        // wait for half full
         if (tud_audio_n_available(func_id) < (int)(SPK_INTERVAL_MS * s_uac_device->spk_bytes_per_ms / 2)) {
             return true;
         }
@@ -448,10 +442,7 @@ bool tud_audio_tx_done_isr(uint8_t rhport, uint16_t n_bytes_sent, uint8_t func_i
 }
 
 #if SPEAK_CHANNEL_NUM
-// ECE4180 PATCH: drain the FIFO in 1 ms chunks for as long as data is there.
-// output_cb is allowed to block (it waits for room in the application's
-// I2S-paced buffer); while it blocks, data waits in the TinyUSB FIFO and the
-// feedback endpoint asks the host to slow down or speed up.
+
 static void usb_spk_task(void *pvParam)
 {
     while (1) {

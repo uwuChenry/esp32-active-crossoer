@@ -2,8 +2,8 @@
 
 #include <math.h>
 #include "esp_log.h"
-#include "usb_device_uac.h"  // patched local copy, see components/usb_device_uac
-#include "audio.h"           // audio_set_input_gain() for the computer's volume slider
+#include "usb_device_uac.h" 
+#include "audio.h"
 
 static const char *TAG = "source";
 
@@ -14,18 +14,16 @@ static const char *TAG = "source";
 #error "UAC sample rate must match SRC_SAMPLE_RATE"
 #endif
 
-#define SB_BYTES  (8 * 48 * SRC_FRAME_BYTES)   // 8 ms at 48 kHz: keeps latency low
+#define SB_BYTES  (8 * 48 * SRC_FRAME_BYTES)   // 8 ms
 
 static StreamBufferHandle_t s_sb;
 
-// Computer's volume slider and mute button.
-static volatile int  s_host_volume = 100;    // 0..100 (component maps -50..0 dB)
+static volatile int  s_host_volume = 100;    // 0..100
 static volatile bool s_host_mute;
 
 static void update_host_gain(void)
 {
-    // Component reports volume as 0..100 = -50..0 dB (linear in dB). Applied
-    // in float by the audio task, so turning it down costs no resolution.
+    // 0..100 maps to -50..0 dB
     int v = s_host_volume;
     audio_set_input_gain((s_host_mute || v <= 0) ? 0.0f : powf(10.0f, (v / 2.0f - 50.0f) / 20.0f));
 }
@@ -42,10 +40,7 @@ static void usb_set_mute(uint32_t mute, void *ctx)
     update_host_gain();
 }
 
-// Called from the UAC speaker task with 1 ms of audio: 24-bit samples,
-// MSB-aligned in 32-bit slots, i.e. already full-scale int32. Passed through
-// untouched. Blocking here is the point: it paces the FIFO drain to the I2S
-// clock (see ECE4180_PATCH.md).
+
 static esp_err_t usb_output(uint8_t *buf, size_t len, void *ctx)
 {
     xStreamBufferSend(s_sb, buf, len, portMAX_DELAY);
@@ -60,7 +55,7 @@ StreamBufferHandle_t source_start(void)
     uac_device_config_t cfg = {
         .skip_tinyusb_init = false,
         .output_cb = usb_output,
-        .input_cb = NULL,                    // no microphone
+        .input_cb = NULL,
         .set_mute_cb = usb_set_mute,
         .set_volume_cb = usb_set_volume,
         .cb_ctx = NULL,

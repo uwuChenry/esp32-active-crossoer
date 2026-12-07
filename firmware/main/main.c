@@ -1,13 +1,5 @@
-// ECE 4180 two-way crossover: boot sequence.
-//
-//   core 0: source      -> USB audio (TinyUSB + UAC) -> stream buffer
-//   core 1: audio task  -> stream buffer -> DSP (PEQ + LR4) -> mute -> I2S -> PCM5102A
-//   core 0: UI task     -> LCD home screen + menu, button, encoder  (ui.c)
-//   core 0: LED task    -> RUN LED (digital), MUTE LED (PWM breathing)
-//
-// Safety: outputs start muted and only unmute once audio is flowing; every NVS
-// write happens muted; the audio task is on the task watchdog (2 s -> reset);
-// the tweeter high-pass can never be set below XOVER_MIN_HZ.
+// core 0: usb audio, ui, leds
+// core 1: audio task (dsp + i2s)
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -34,16 +26,14 @@ void app_main(void)
     dsp_params_t p;
     if (!preset_load_boot(&p)) dsp_default_params(&p);
 
-    StreamBufferHandle_t src = source_start();      // core 0: USB audio
+    StreamBufferHandle_t src = source_start();
 
     dsp_init((float)SRC_SAMPLE_RATE, &p);
-    audio_start(SRC_SAMPLE_RATE, src);              // core 1, starts MUTED
+    audio_start(SRC_SAMPLE_RATE, src);              // starts muted
     leds_start();
     ui_start(why);
 
-    // Unmute once the audio task is running. With USB the source may stay idle
-    // until the computer starts playing; the audio task outputs silence until
-    // then, so it is safe to drop the boot mute after a short wait regardless.
+    // audio task outputs silence until usb starts, so unmuting early is fine
     for (int i = 0; i < 100 && !audio_is_running(); i++) vTaskDelay(pdMS_TO_TICKS(10));
     audio_mute(MUTE_BOOT, false);
     ESP_LOGI(TAG, "boot mute released");
