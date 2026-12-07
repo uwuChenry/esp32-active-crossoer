@@ -1,0 +1,4 @@
+(sym_lib_table
+	(version 7)
+	(lib (name "crossover") (type "KiCad") (uri "${KIPRJMOD}/crossover.kicad_sym") (options "") (descr "Modules used by the crossover"))
+)

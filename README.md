@@ -7,6 +7,22 @@ I2S DAC. Settings are changed on a 240x240 LCD with a rotary encoder.
 
 Built as the final project for ECE 4180 (Embedded Systems Design).
 
+<img src="images/esp32-crossover-breadboard.jpg" width="320" alt="The ESP32 active crossover on a breadboard: ESP32-S3 dev board, PCM5102A DAC, LCD and encoder knob">
+
+## Motivation
+
+My 801 speakers use a passive crossover, which sits between the amplifier
+and the drivers. It takes a lot of large inductors and capacitors, and changing
+the tuning means swapping parts.
+
+| Passive crossover for the 801 | 801 | New 805 prototype |
+|----------------------------------|--------|-------------------|
+| <img src="images/passive-crossover-801d4.jpg" width="200" alt="Passive crossover boards for the 801 D4"> | <img src="images/speakers-801d4.jpg" width="300" alt="The pair of 801 D4 speakers"> | <img src="images/speaker-805-prototype.jpg" width="200" alt="The two-way 805 prototype"> |
+
+An active crossover does the same filtering digitally, before the amplifier, so
+the whole thing fits on one small board and is tuned by turning a knob. This
+project is the crossover for my new two-way 805 prototype.
+
 ## Features
 
 - **USB audio input**: USB Audio Class speaker, 48 kHz, 24-bit stereo. The
@@ -45,26 +61,13 @@ Built as the final project for ECE 4180 (Embedded Systems Design).
   with 330 Ω resistors
 - Two-way speaker driven by one stereo amplifier (L = woofer, R = tweeter)
 
-### Pin map
+### Schematic
 
+![Wiring schematic](images/schematic.svg)
+
+The KiCad 10 project is in [`hardware/`](hardware/).
 The pinout is in [`firmware/main/pins.h`](firmware/main/pins.h).
 
-| Signal         | GPIO | Notes                                   |
-|----------------|------|-----------------------------------------|
-| LCD SCK (SCL)  | 12   | SPI2                                    |
-| LCD MOSI (SDA) | 11   |                                         |
-| LCD CS         | 10   |                                         |
-| LCD DC         | 14   |                                         |
-| LCD RST        | 13   | BLK not connected (backlight on)        |
-| I2S BCK        | 4    | No MCLK; the DAC derives it from BCK    |
-| I2S WS (LCK)   | 5    |                                         |
-| I2S DOUT (DIN) | 6    |                                         |
-| DAC XMT        | —    | Tied to 3V3; mute is in software        |
-| Encoder A      | 36   | Shared with PSRAM pins; keep PSRAM off. 4.7k/10k divider (5 V → 3.4 V) |
-| Encoder B      | 37   |                                         |
-| Button         | 17   |                                         |
-| RUN LED        | 2    |                                         |
-| MUTE LED       | 1    |                                         |
 
 ## Building and flashing
 
@@ -143,6 +146,41 @@ The hardest problem syncing clocks between the laptop and the esp's i2s clock.
   output has faded to silence and every DMA buffer holds zeros.
 - **5 V encoder on 3.3 V pins.** The AMT103 needs 5 V and its outputs swing to
   5 V. A 4.7 kΩ / 10 kΩ divider on each line brings them to about 3.4 V.
+
+## Related projects
+
+This crossover is self-contained: it needs no PC software to tune and no
+separate audio interface.
+
+- **miniDSP 2x4 and similar commercial DSP boards** do the same job with more
+  channels, but are tuned from a PC application and have no front-panel controls
+  on the base models.
+- **CamillaDSP on a Raspberry Pi** is very flexible, but needs a Linux computer,
+  a multichannel DAC and configuration files.
+- **Equalizer APO with a multichannel USB interface** runs the crossover on the
+  laptop itself, which ties the speaker to one computer.
+- **ADAU1701 (SigmaDSP) boards** use a dedicated audio DSP programmed through
+  Analog Devices' SigmaStudio.
+
+This project runs on a general-purpose microcontroller, is adjusted entirely
+from its own LCD and encoder, and takes audio straight from USB with
+clock-locked feedback.
+
+## Future work
+
+The DSP uses a small fraction of each 1 ms block, so there is room for more
+processing.
+
+- A three-way version using a second I2S DAC.
+- A measurement microphone input for automatic level and delay alignment.
+- Control from a phone over Bluetooth Low Energy, alongside the front panel.
+- Analog preamp (so the DAC always outputs at its best SNR and the signal is
+  then scaled down cleanly).
+- Analog input, Bluetooth input, Apple AirPlay 2 and Spotify Connect (streaming
+  over Wi-Fi).
+- Better power supply for even higher SNR and audio quality.
+- Actual enclosure, bigger screen, better knob and encoder for an elevated user
+  experience.
 
 
 ## Libraries and sources
