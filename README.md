@@ -27,8 +27,7 @@ project is the crossover for my new two-way 805 prototype.
 
 - **USB audio input**: USB Audio Class speaker, 48 kHz, 24-bit stereo. The
   feedback endpoint locks the host to the ESP32-S3's I2S clock, so the
-  buffers don't drift into clicks (see
-  [`components/usb_device_uac/ECE4180_PATCH.md`](firmware/components/usb_device_uac/ECE4180_PATCH.md)).
+  buffers don't drift into clicks.
 - **DSP chain**: mono downmix → -6 dB headroom → 3-band parametric EQ
   (peak / low shelf / high shelf, -15..+6 dB) → LR4 low-pass / high-pass split →
   per-output trim (cut only, -20..0 dB), delay (up to 255 samples) and polarity →
